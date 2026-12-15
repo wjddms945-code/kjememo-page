@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronRight, ClipboardCopy, ExternalLink, Info, ChevronLeft, GripVertical, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronRight, ClipboardCopy, ExternalLink, Info, ChevronLeft, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -40,7 +40,7 @@ export type WorkApi = {
 
 /* ───────── 업무 한 줄 ───────── */
 type RowHandle = { onDown: (e: React.PointerEvent<HTMLElement>) => void; onMove: (e: React.PointerEvent<HTMLElement>) => void; onUp: (e: React.PointerEvent<HTMLElement>) => void; onCancel: () => void };
-export function TaskRow({ v, api, showProject = true, simple = false, handle, dragging = false }: { v: TaskView; api: WorkApi; showProject?: boolean; simple?: boolean; handle?: RowHandle; dragging?: boolean }) {
+export function TaskRow({ v, api, showProject = true, simple = false, handle, dragging = false, onOpen }: { v: TaskView; api: WorkApi; showProject?: boolean; simple?: boolean; handle?: RowHandle; dragging?: boolean; onOpen?: () => void }) {
   const f = flagsOf(v, api.today);
   const badges: { text: string; tone: 'red' | 'orange' | 'blue' | 'gray' | 'purple' }[] = [];
   if (!simple) {
@@ -54,8 +54,16 @@ export function TaskRow({ v, api, showProject = true, simple = false, handle, dr
     } else if (v.completedAt) badges.push({ text: `완료 ${shortDate(dateKey(v.completedAt))}`, tone: 'gray' });
   }
   const urgent = !simple && (f.dueOverdue || f.checkOverdue);
-  return <div data-row-key={v.key} className={`wk-row ${handle ? 'has-handle' : ''} ${v.completed ? 'is-done' : ''} ${urgent ? 'is-urgent' : ''} ${dragging ? 'dragging' : ''}`}>
-    {handle && <button className="wk-grip" onPointerDown={handle.onDown} onPointerMove={handle.onMove} onPointerUp={handle.onUp} onPointerCancel={handle.onCancel} aria-label={`${v.title} 순서 변경 (끌어서 이동)`}><GripVertical size={16} /></button>}
+  if (simple) return <div data-row-key={v.key} className={`wk-row compact ${v.starred ? 'is-pri' : ''} ${dragging ? 'dragging' : ''}`}
+    onPointerDown={handle?.onDown} onPointerMove={handle?.onMove} onPointerUp={handle?.onUp} onPointerCancel={handle?.onCancel} onContextMenu={(e) => e.preventDefault()}>
+    <Checkbox checked={v.completed} onCheckedChange={(checked) => api.setCompleted(v.key, checked === true)} aria-label={`${v.title} 완료`} />
+    <button type="button" className="wk-main wk-main-btn" onClick={onOpen ?? (() => api.openDetail(v.key))}>
+      <span className="wk-title">{v.title}</span>
+      <span className="wk-sub">{showProject && <span className="wk-proj">{v.projectName}</span>}<span className="wk-date">{shortDate(v.createdDate)}</span></span>
+    </button>
+    <button className={`wk-star ${v.starred ? 'on' : ''}`} onClick={() => api.toggleStar(v.key)} aria-label={v.starred ? '우선 처리 해제' : '우선 처리로 지정'} aria-pressed={!!v.starred}><Star size={18} /></button>
+  </div>;
+  return <div data-row-key={v.key} className={`wk-row ${v.completed ? 'is-done' : ''} ${urgent ? 'is-urgent' : ''}`}>
     <Checkbox checked={v.completed} onCheckedChange={(checked) => api.setCompleted(v.key, checked === true)} aria-label={`${v.title} 완료`} />
     <div className="wk-main">
       <div className="wk-title">{v.title}</div>
@@ -181,9 +189,13 @@ export function HomeView({ api }: { api: WorkApi }) {
 type DragState = { key: string; target: { zone: 'P' | 'G'; before: string | null } | null };
 export function TodosView({ api, projectId, onProject }: { api: WorkApi; projectId: string | null; onProject: (id: string | null) => void }) {
   const [search, setSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const pointerY = useRef(0);
+  const lastEnd = useRef(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (searchOpen) searchRef.current?.focus(); }, [searchOpen]);
   const scroller = useRef<number | null>(null);
   const { P, G } = useMemo(() => splitZones(api.views), [api.views]);
   const q = search.trim().toLocaleLowerCase('ko-KR');
@@ -194,16 +206,34 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
   const stopScroll = () => { if (scroller.current !== null) { window.clearInterval(scroller.current); scroller.current = null; } };
   useEffect(() => stopScroll, []);
 
-  const down = (v: TaskView) => (e: React.PointerEvent<HTMLElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    pointerY.current = e.clientY;
-    setDragState({ key: v.key, target: null });
+  const press = useRef<{ key: string; x: number; y: number; id: number; el: HTMLElement; timer: number | null; touch: boolean } | null>(null);
+  const blockScroll = useRef((e: TouchEvent) => { if (e.cancelable) e.preventDefault(); });
+  const clearPress = () => { const p = press.current; if (p?.timer != null) window.clearTimeout(p.timer); press.current = null; };
+  const activate = () => {
+    const p = press.current;
+    if (!p) return;
+    if (p.timer != null) { window.clearTimeout(p.timer); p.timer = null; }
+    try { p.el.setPointerCapture(p.id); } catch { /* ignore */ }
+    pointerY.current = p.y;
+    setDragState({ key: p.key, target: null });
+    document.addEventListener('touchmove', blockScroll.current, { passive: false });
     stopScroll();
     scroller.current = window.setInterval(() => { const y = pointerY.current; if (y < 90) window.scrollBy(0, -14); else if (y > window.innerHeight - 90) window.scrollBy(0, 14); }, 16);
   };
+  const down = (v: TaskView) => (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('.wk-star, [role="checkbox"]')) return;
+    clearPress();
+    const touch = e.pointerType !== 'mouse';
+    press.current = { key: v.key, x: e.clientX, y: e.clientY, id: e.pointerId, el: e.currentTarget, touch, timer: touch ? window.setTimeout(() => { navigator.vibrate?.(15); activate(); }, 380) : null };
+  };
   const move = (e: React.PointerEvent<HTMLElement>) => {
+    const p = press.current;
+    if (p && !dragRef.current) {
+      const far = Math.hypot(e.clientX - p.x, e.clientY - p.y) > (p.touch ? 9 : 5);
+      if (far) { if (p.touch) clearPress(); else activate(); }
+      return;
+    }
     const cur = dragRef.current;
     if (!cur) return;
     pointerY.current = e.clientY;
@@ -228,8 +258,11 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
   };
   const up = () => {
     stopScroll();
+    clearPress();
+    document.removeEventListener('touchmove', blockScroll.current);
     const cur = dragRef.current;
     setDragState(null);
+    if (cur) { lastEnd.current = true; window.setTimeout(() => { lastEnd.current = false; }, 400); }
     if (!cur?.target) return;
     const { zone, before } = cur.target;
     const visible = (zone === 'P' ? vp : vg).map((v) => v.key).filter((k) => k !== cur.key);
@@ -238,21 +271,22 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
     const resolved = before ?? (visible.length ? full[full.indexOf(visible[visible.length - 1]) + 1] ?? null : null);
     api.reorderTasks(moveInZones(P.map((v) => v.key), G.map((v) => v.key), cur.key, zone, resolved));
   };
-  const cancel = () => { stopScroll(); setDragState(null); };
+  const cancel = () => { stopScroll(); clearPress(); document.removeEventListener('touchmove', blockScroll.current); if (dragRef.current) { lastEnd.current = true; window.setTimeout(() => { lastEnd.current = false; }, 400); } setDragState(null); };
   const handleFor = (v: TaskView): RowHandle => ({ onDown: down(v), onMove: move, onUp: up, onCancel: cancel });
   const rows = (list: TaskView[], zone: 'P' | 'G') => {
     const t = drag?.target?.zone === zone ? drag.target : null;
-    return <>{list.map((v) => <div key={v.key} className="wk-slot">{t && t.before === v.key && v.key !== drag?.key && <div className="wk-drop-line" />}<TaskRow v={v} api={api} simple handle={handleFor(v)} dragging={drag?.key === v.key} /></div>)}{t && t.before === null && <div className="wk-drop-line" />}</>;
+    return <>{list.map((v) => <div key={v.key} className="wk-slot">{t && t.before === v.key && v.key !== drag?.key && <div className="wk-drop-line" />}<TaskRow v={v} api={api} simple handle={handleFor(v)} dragging={drag?.key === v.key} onOpen={() => { if (!lastEnd.current) api.openDetail(v.key); }} /></div>)}{t && t.before === null && <div className="wk-drop-line" />}</>;
   };
-  return <section className="wk-view global-todos-view">
-    <header className="page-heading"><div><span className="eyebrow">모든 프로젝트</span><h1>미완료 업무</h1></div><strong className="total-count">{total}건</strong></header>
-    <div className="wk-toolbar"><select className="wk-select" value={projectId ?? '__all'} onChange={(e) => onProject(e.target.value === '__all' ? null : e.target.value)} aria-label="프로젝트 선택"><option value="__all">전체 프로젝트</option>{api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="">미분류</option></select><label className="todo-search"><Search size={16} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="업무 검색" aria-label="업무 검색" /></label></div>
+  return <section className="wk-view global-todos-view compact-todos">
+    <div className="wk-toolbar"><select className="wk-select" value={projectId ?? '__all'} onChange={(e) => onProject(e.target.value === '__all' ? null : e.target.value)} aria-label="프로젝트 선택"><option value="__all">전체 프로젝트</option>{api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="">미분류</option></select>
+      <button className={`wk-search-btn ${searchOpen || search ? 'on' : ''}`} onClick={() => setSearchOpen((o) => !o)} aria-label="업무 검색" aria-expanded={searchOpen}><Search size={18} /></button></div>
+    {searchOpen && <label className="todo-search wk-search-box"><Search size={16} /><input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="업무 검색" aria-label="업무 검색" /></label>}
     {total === 0 ? <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div> : <>
-      <section className={`wk-zone priority ${drag?.target?.zone === 'P' ? 'over' : ''}`} data-zone="P"><h2><Star size={14} /> 우선 처리 <b>{vp.length}</b></h2>
-        {vp.length ? <div className="wk-list">{rows(vp, 'P')}</div> : <div className="wk-zone-empty">{drag?.target?.zone === 'P' ? <div className="wk-drop-line" /> : null}중요한 업무를 여기로 끌어 놓으면 맨 위에 고정돼요.</div>}
+      <section className={`wk-zone priority ${vp.length ? '' : 'empty'} ${drag?.target?.zone === 'P' ? 'over' : ''}`} data-zone="P" aria-label="우선 처리">
+        {vp.length ? <><h2><Star size={13} /> 우선 처리 <b>{vp.length}</b></h2><div className="wk-list">{rows(vp, 'P')}</div></> : drag?.target?.zone === 'P' ? <div className="wk-drop-line" /> : null}
       </section>
-      <section className="wk-zone" data-zone="G"><h2>미완료 업무 <b>{vg.length}</b></h2>
-        {vg.length ? <div className="wk-list">{rows(vg, 'G')}</div> : <div className="wk-zone-empty">{drag?.target?.zone === 'G' ? <div className="wk-drop-line" /> : null}{vp.length ? '일반 업무가 없어요.' : '조건에 맞는 업무가 없어요.'}</div>}
+      <section className="wk-zone plain" data-zone="G" aria-label="미완료 업무">
+        {vg.length ? <div className="wk-list">{rows(vg, 'G')}</div> : <div className="wk-zone-empty">{drag?.target?.zone === 'G' ? <div className="wk-drop-line" /> : null}{vp.length ? '' : '조건에 맞는 업무가 없어요.'}</div>}
       </section></>}
   </section>;
 }
