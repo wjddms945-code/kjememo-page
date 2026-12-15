@@ -1,27 +1,28 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownUp, Check, CheckCircle2, ChevronDown, ChevronRight, Clipboard, Cloud, CloudOff, Copy, FolderOpen, Home as HomeIcon, ListChecks, LogOut, MoreHorizontal, Plus, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Clipboard, Cloud, CloudOff, Copy, FileText, FolderOpen, Home as HomeIcon, Inbox, ListChecks, LogOut, MoreHorizontal, PictureInPicture2, Plus, RefreshCw, Sparkles } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
+import { requestAnalysis } from '@/lib/ai';
+import {
+  buildViews, byPriority, MEMO_STATE_LABEL, checkPatch, computeStats, dateKey, isInboxMemo, memoHash, memoState, mergeAppData, normalizeData, patchTask, registerRows, statusPatch, completePatch, todayKey, uid, validAppData,
+  type AppData, type DailySummary, type Memo, type Project, type TaskFilter, type TaskPatch, type TaskView, type TodoItem,
+} from '@/lib/work-model';
+import { HomeView, MemoInboxView, MiniHelpDialog, MiniView, ReportView, ReviewDialog, TaskDetailDialog, TaskList, TodosView, type WorkApi } from '@/components/work/work-ui';
 
-type Project = { id: string; name: string; createdAt: string };
-type Memo = { id: string; projectId: string; content: string; createdAt: string; updatedAt: string };
-type TodoItem = { id: string; text: string; completed: boolean };
-type DailySummary = { id: string; projectId: string; date: string; rawText: string; currentStatus: string; decisions: string[]; progress: TodoItem[]; nextActions: TodoItem[]; note: string; createdAt: string; updatedAt: string };
-type AppData = { projects: Project[]; memos: Memo[]; summaries: DailySummary[] };
-type AppView = 'home' | 'todos' | 'project';
-type TaskViewItem = TodoItem & { summaryId: string; projectId: string; projectName: string; date: string };
+type AppView = 'home' | 'todos' | 'project' | 'memos' | 'report';
+type AppMode = 'full' | 'mini';
 
 const STORAGE_KEY = 'quick-work-notes:v1';
 const SYNC_META_KEY = 'quick-work-notes:sync:v1';
+const MINI_WINDOW = 'work-note-mini';
 type SyncStatus = 'local' | 'connecting' | 'syncing' | 'synced' | 'offline' | 'error';
 type SyncMeta = { userId?: string; dirty: boolean; lastSyncedAt?: string };
-const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 const iso = (date: string, time: string) => `${date}T${time}:00+09:00`;
 const sampleSummary = `[현재 상황]
 Azure 이관 이후 GNB 개발 진행을 권장받았으며,
@@ -58,27 +59,9 @@ function parseSummary(rawText: string, previous?: DailySummary) {
     const checked = line.match(/^\[([xX ])\]\s*(.*)$/);
     const itemText = checked ? checked[2].trim() : line;
     const old = oldTodos.find((item) => item.text === itemText);
-    return { id: old?.id ?? uid(), text: itemText, completed: old?.completed ?? (checked ? checked[1].toLowerCase() === 'x' : defaultCompleted) };
+    return { ...old, id: old?.id ?? uid(), text: itemText, completed: old?.completed ?? (checked ? checked[1].toLowerCase() === 'x' : defaultCompleted) } as TodoItem;
   });
   return { currentStatus: text(sections.currentStatus), decisions: list(sections.decisions), progress: todos(sections.progress, true), nextActions: todos(sections.nextActions, false), note: text(sections.note) };
-}
-
-function updateTodoInRawText(rawText: string, targetText: string, completed: boolean) {
-  const aliases: Record<string, string> = { '현재 상황': 'currentStatus', 현재상황: 'currentStatus', '결정 사항': 'decisions', 결정사항: 'decisions', '진행 사항': 'progress', 진행사항: 'progress', '다음 할 일': 'nextActions', 다음할일: 'nextActions', 메모: 'note' };
-  let current: string | null = null;
-  let changed = false;
-  return rawText.replace(/\r\n/g, '\n').split('\n').map((line) => {
-    const heading = line.trim().match(/^\[\s*([^\]]+?)\s*\]\s*$/);
-    if (heading) {
-      current = aliases[heading[1].replace(/\s+/g, ' ').trim()] ?? null;
-      return line;
-    }
-    if (changed || current !== 'nextActions') return line;
-    const item = line.match(/^(\s*[-*•]?\s*)\[([xX ])\](\s*)(.*)$/);
-    if (!item || item[4].trim() !== targetText) return line;
-    changed = true;
-    return `${item[1]}[${completed ? 'x' : ' '}]${item[3]}${item[4]}`;
-  }).join('\n');
 }
 
 const initialData = (): AppData => {
@@ -94,46 +77,35 @@ const initialData = (): AppData => {
   ];
   const memos = rows.map(([id, date, time, content]) => ({ id, projectId: projects[0].id, content, createdAt: iso(date, time), updatedAt: iso(date, time) }));
   const parsed = parseSummary(sampleSummary);
-  return { projects, memos, summaries: [{ id: 'summary-1', projectId: projects[0].id, date: '2026-09-03', rawText: sampleSummary, ...parsed, createdAt: iso('2026-09-03', '15:00'), updatedAt: iso('2026-09-03', '15:00') }] };
+  return { projects, memos, tasks: [], summaries: [{ id: 'summary-1', projectId: projects[0].id, date: '2026-09-03', rawText: sampleSummary, ...parsed, createdAt: iso('2026-09-03', '15:00'), updatedAt: iso('2026-09-03', '15:00') }] };
 };
 
-const dateKey = (value: string) => {
-  const date = new Date(value);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
 const formatTime = (value: string) => new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value));
 const formatDateTitle = (date: string) => { const value = new Date(`${date}T12:00:00`); return `${value.getMonth() + 1}월 ${value.getDate()}일 (${new Intl.DateTimeFormat('ko-KR', { weekday: 'short' }).format(value).replace('요일', '')})`; };
-const shortDate = (date: string) => { const [, month, day] = date.split('-'); return `${Number(month)}/${Number(day)}`; };
+
 
 const readSyncMeta = (): SyncMeta => {
   try { return JSON.parse(localStorage.getItem(SYNC_META_KEY) ?? '{"dirty":false}') as SyncMeta; }
   catch { return { dirty: false }; }
 };
 const writeSyncMeta = (meta: SyncMeta) => localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
-const validAppData = (value: unknown): value is AppData => {
-  if (!value || typeof value !== 'object') return false;
-  const candidate = value as Partial<AppData>;
-  return Array.isArray(candidate.projects) && Array.isArray(candidate.memos) && Array.isArray(candidate.summaries);
+/** 저장소의 최신 데이터를 읽는다. 다른 창이 먼저 저장한 변경을 덮어쓰지 않기 위해 모든 수정의 기준으로 사용한다. */
+const readStoredData = (): AppData | null => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return validAppData(parsed) ? normalizeData(parsed) : null;
+  } catch { return null; }
 };
-const mergeById = <T extends { id: string }>(local: T[], remote: T[], updatedAt?: (item: T) => string) => {
-  const merged = new Map(local.map((item) => [item.id, item]));
-  remote.forEach((item) => {
-    const current = merged.get(item.id);
-    if (!current || !updatedAt || updatedAt(item) >= updatedAt(current)) merged.set(item.id, item);
-  });
-  return [...merged.values()];
-};
-const mergeAppData = (local: AppData, remote: AppData): AppData => ({
-  projects: mergeById(local.projects, remote.projects),
-  memos: mergeById(local.memos, remote.memos, (item) => item.updatedAt),
-  summaries: mergeById(local.summaries, remote.summaries, (item) => item.updatedAt),
-});
+/** 원격 데이터 적용. 구버전이 저장한 데이터에 tasks가 없으면 이 기기의 업무 목록을 유지한다. */
+const adoptRemote = (local: AppData | null, remote: Parameters<typeof normalizeData>[0]): AppData => ({ ...normalizeData(remote), tasks: remote.tasks ?? local?.tasks ?? [] });
+const makeMemo = (content: string, projectId: string): Memo => { const now = new Date().toISOString(); return { id: uid(), projectId, content, createdAt: now, updatedAt: now, organize: 'unorganized' }; };
+const appUrl = (mini: boolean) => `${window.location.origin}${window.location.pathname}${mini ? '?mode=mini' : ''}`;
 
 export default function Home() {
   const [data, setData] = useState<AppData | null>(null);
+  const [mode, setMode] = useState<AppMode>('full');
   const [appView, setAppView] = useState<AppView>('home');
   const [selectedProjectId, setSelectedProjectId] = useState('project-1');
   const [draft, setDraft] = useState('');
@@ -141,20 +113,22 @@ export default function Home() {
   const [openSummaries, setOpenSummaries] = useState<Set<string>>(new Set(['2026-09-03']));
   const [expandedMemos, setExpandedMemos] = useState<Set<string>>(new Set());
   const [showTodos, setShowTodos] = useState(false);
-  const [todoScope, setTodoScope] = useState<'all' | 'today'>('all');
-  const [todoSort, setTodoSort] = useState<'recent' | 'oldest'>('recent');
-  const [todoSearch, setTodoSearch] = useState('');
+  const [todoFilter, setTodoFilter] = useState<TaskFilter>('all');
   const [todoProjectFilter, setTodoProjectFilter] = useState<string | null>(null);
-  const [collapsedTodoProjects, setCollapsedTodoProjects] = useState<Set<string>>(new Set());
+  const [detailKey, setDetailKey] = useState<string | null>(null);
+  const [review, setReview] = useState<{ memoId: string; manual: boolean } | null>(null);
+  const [miniHelpOpen, setMiniHelpOpen] = useState(false);
+  const [, setTick] = useState(0);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [dialog, setDialog] = useState<'project' | 'memo' | 'summary' | null>(null);
   const [projectName, setProjectName] = useState('');
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editingMemoId, setEditingMemoId] = useState<string | null>(null);
   const [memoText, setMemoText] = useState('');
+  const [memoProjectId, setMemoProjectId] = useState('');
   const [summaryDate, setSummaryDate] = useState('');
   const [summaryText, setSummaryText] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'memo' | 'summary'; id: string; label: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'memo' | 'summary' | 'task'; id: string; label: string } | null>(null);
   const [toast, setToast] = useState('');
   const [session, setSession] = useState<Session | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(isSupabaseConfigured ? 'connecting' : 'local');
@@ -167,15 +141,15 @@ export default function Home() {
   const selectedProjectRef = useRef(selectedProjectId);
   const dataRef = useRef<AppData | null>(null);
   const sessionRef = useRef<Session | null>(null);
-  const hydratedRef = useRef(false);
-  const applyingRemoteRef = useRef(false);
   const initialSyncUserRef = useRef<string | null>(null);
   const syncingUserRef = useRef<string | null>(null);
   const uploadTimerRef = useRef<number | null>(null);
+  const analyzingRef = useRef(new Set<string>());
 
-  const pushState = useCallback(async (payload: AppData, userId: string) => {
+  const pushState = useCallback(async (userId: string) => {
     const client = getSupabaseClient();
-    if (!client || !navigator.onLine) { setSyncStatus('offline'); return; }
+    const payload = dataRef.current;
+    if (!client || !payload || !navigator.onLine) { setSyncStatus('offline'); return; }
     const snapshot = JSON.stringify(payload);
     setSyncStatus('syncing');
     const { data: saved, error } = await client
@@ -190,38 +164,80 @@ export default function Home() {
     }
   }, []);
 
-  const queueUpload = useCallback((payload: AppData, userId: string, delay = 800) => {
+  const queueUpload = useCallback((userId: string, delay = 800) => {
     if (uploadTimerRef.current !== null) window.clearTimeout(uploadTimerRef.current);
     if (!navigator.onLine) { setSyncStatus('offline'); return; }
     setSyncStatus('syncing');
     uploadTimerRef.current = window.setTimeout(() => {
       uploadTimerRef.current = null;
-      void pushState(payload, userId).catch(() => undefined);
+      void pushState(userId).catch(() => undefined);
     }, delay);
   }, [pushState]);
 
-  useEffect(() => {
-    try { const saved = localStorage.getItem(STORAGE_KEY); const loaded = saved ? JSON.parse(saved) as AppData : initialData(); setData(loaded); setSelectedProjectId(loaded.projects[0]?.id ?? ''); }
-    catch { setData(initialData()); }
+  const persist = useCallback((next: AppData) => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { return false; }
+    dataRef.current = next;
+    setData(next);
+    return true;
   }, []);
-  useEffect(() => {
-    if (!data) return;
-    dataRef.current = data;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    if (!hydratedRef.current) { hydratedRef.current = true; return; }
-    if (applyingRemoteRef.current) { applyingRemoteRef.current = false; return; }
+
+  /** 모든 사용자 변경은 여기로: 최신 저장본 읽기 → 변경 적용 → 즉시 저장 → 동기화 예약. 실제로 저장됐을 때만 true. */
+  const commit = useCallback((updater: (current: AppData) => AppData) => {
+    const base = readStoredData() ?? dataRef.current;
+    if (!base) return false;
+    const next = updater(base);
+    if (next === base) return true;
+    if (!persist(next)) { setToast('저장하지 못했어요. 다시 시도해주세요.'); return false; }
     const activeSession = sessionRef.current;
     const previous = readSyncMeta();
     writeSyncMeta({ ...previous, userId: activeSession?.user.id ?? previous.userId, dirty: true });
-    if (activeSession && initialSyncUserRef.current === activeSession.user.id) queueUpload(data, activeSession.user.id);
-  }, [data, queueUpload]);
-  useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 1800); return () => window.clearTimeout(timer); }, [toast]);
+    if (activeSession && initialSyncUserRef.current === activeSession.user.id) queueUpload(activeSession.user.id);
+    return true;
+  }, [persist, queueUpload]);
+
+  useEffect(() => {
+    const mini = new URLSearchParams(window.location.search).get('mode') === 'mini';
+    setMode(mini ? 'mini' : 'full');
+    if (mini) document.title = '업무노트 미니';
+    const manifest = document.createElement('link');
+    manifest.rel = 'manifest';
+    manifest.href = mini ? 'manifest-mini.webmanifest' : 'manifest.webmanifest';
+    document.head.appendChild(manifest);
+    let loaded = readStoredData();
+    if (!loaded) {
+      // 읽을 수 없는 저장본이 있으면 샘플로 덮어쓰기 전에 원문을 보관한다.
+      try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) localStorage.setItem(`${STORAGE_KEY}:backup`, raw); } catch { /* ignore */ }
+      loaded = initialData();
+    }
+    dataRef.current = loaded;
+    setData(loaded);
+    setSelectedProjectId(loaded.projects[0]?.id ?? '');
+    return () => { manifest.remove(); };
+  }, []);
+  useEffect(() => {
+    // 같은 브라우저의 다른 창(전체 화면 ↔ 미니모드) 변경 반영. 업로드는 변경한 창이 담당한다.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      const next = readStoredData();
+      if (!next) return;
+      dataRef.current = next;
+      setData(next);
+    };
+    const refresh = () => setTick((value) => value + 1);
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('storage', onStorage); window.removeEventListener('focus', refresh); };
+  }, []);
+  useEffect(() => { if (syncStatus === 'error') setToast('이 기기에 저장되었어요. 동기화 상태를 확인해주세요.'); }, [syncStatus]);
+  useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 2600); return () => window.clearTimeout(timer); }, [toast]);
   useEffect(() => {
     if (resendSeconds <= 0) return;
     const timer = window.setTimeout(() => setResendSeconds((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [resendSeconds]);
   useEffect(() => { selectedProjectRef.current = selectedProjectId; }, [selectedProjectId]);
+
 
   useEffect(() => {
     const client = getSupabaseClient();
@@ -293,42 +309,44 @@ export default function Home() {
     syncingUserRef.current = session.user.id;
     setSyncStatus('syncing');
     void (async () => {
-      const local = dataRef.current ?? data;
-      const meta = readSyncMeta();
       const { data: remoteRow, error } = await client
         .from('app_states')
         .select('payload, updated_at')
         .eq('user_id', session.user.id)
         .maybeSingle();
       if (error) throw error;
+      // 조회하는 동안 작성된 내용이 사라지지 않도록 응답을 받은 뒤의 최신 상태를 기준으로 판단한다.
+      const stored = readStoredData();
+      // 저장된 적 없는(샘플만 보이는) 기기는 서버의 실제 데이터를 그대로 받아오고 샘플은 올리지 않는다.
+      const pristine = !stored;
+      const local = stored ?? dataRef.current ?? data;
+      const meta = readSyncMeta();
 
       let next = local;
       let shouldUpload = !remoteRow;
       if (remoteRow && validAppData(remoteRow.payload)) {
         if (meta.userId === session.user.id) {
           if (meta.dirty) shouldUpload = true;
-          else next = remoteRow.payload;
-        } else if (JSON.stringify(local) === JSON.stringify(initialData())) next = remoteRow.payload;
+          else next = adoptRemote(local, remoteRow.payload);
+        } else if (pristine) next = adoptRemote(null, remoteRow.payload);
         else {
-          next = mergeAppData(local, remoteRow.payload);
+          next = mergeAppData(local, normalizeData(remoteRow.payload));
           shouldUpload = JSON.stringify(next) !== JSON.stringify(remoteRow.payload);
         }
       }
 
       initialSyncUserRef.current = session.user.id;
       if (JSON.stringify(next) !== JSON.stringify(dataRef.current)) {
-        dataRef.current = next;
-        applyingRemoteRef.current = true;
-        setData(next);
+        persist(next);
         if (!next.projects.some((item) => item.id === selectedProjectRef.current)) setSelectedProjectId(next.projects[0]?.id ?? '');
       }
-      if (shouldUpload) await pushState(next, session.user.id);
+      if (shouldUpload) await pushState(session.user.id);
       else {
         writeSyncMeta({ userId: session.user.id, dirty: false, lastSyncedAt: remoteRow?.updated_at });
         setSyncStatus('synced');
       }
     })().catch(() => setSyncStatus('error')).finally(() => { syncingUserRef.current = null; });
-  }, [data, pushState, session]);
+  }, [data, persist, pushState, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -340,23 +358,22 @@ export default function Home() {
         const row = event.new as { payload?: unknown; updated_at?: string };
         if (!validAppData(row.payload)) return;
         const meta = readSyncMeta();
-        if (meta.dirty || JSON.stringify(row.payload) === JSON.stringify(dataRef.current)) return;
-        dataRef.current = row.payload;
-        applyingRemoteRef.current = true;
-        setData(row.payload);
-        if (!row.payload.projects.some((item) => item.id === selectedProjectRef.current)) setSelectedProjectId(row.payload.projects[0]?.id ?? '');
+        const next = adoptRemote(dataRef.current, row.payload);
+        if (meta.dirty || JSON.stringify(next) === JSON.stringify(dataRef.current)) return;
+        persist(next);
+        if (selectedProjectRef.current && !next.projects.some((item) => item.id === selectedProjectRef.current)) setSelectedProjectId(next.projects[0]?.id ?? '');
         writeSyncMeta({ userId: session.user.id, dirty: false, lastSyncedAt: row.updated_at });
         setSyncStatus('synced');
       })
       .subscribe((status) => { if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setSyncStatus('error'); });
     return () => { void client.removeChannel(channel); };
-  }, [session]);
+  }, [persist, session]);
 
   useEffect(() => {
     const online = () => {
       const activeSession = sessionRef.current;
       const current = dataRef.current;
-      if (activeSession && current) queueUpload(current, activeSession.user.id, 0);
+      if (activeSession && current) queueUpload(activeSession.user.id, 0);
       else setSyncStatus('local');
     };
     const offline = () => setSyncStatus('offline');
@@ -383,18 +400,18 @@ export default function Home() {
         const content = typeof input === 'object' && input !== null && 'content' in input ? (input as { content?: unknown }).content : undefined;
         if (typeof content !== 'string' || !content.trim()) throw new Error('content는 비어 있지 않은 문자열이어야 합니다.');
         const projectId = selectedProjectRef.current;
-        if (!projectId) throw new Error('선택된 프로젝트가 없습니다.');
-        const now = new Date().toISOString();
-        setData((current) => current ? { ...current, memos: [...current.memos, { id: uid(), projectId, content, createdAt: now, updatedAt: now }] } : current);
+        const memo = makeMemo(content, projectId);
+        const now = memo.createdAt;
+        if (!commit((current) => ({ ...current, memos: [...current.memos, memo] }))) throw new Error('저장하지 못했습니다.');
         setOpenDates((current) => new Set(current).add(dateKey(now)));
         return { status: 'created', projectId, date: dateKey(now) };
       },
     }, { signal: lifecycle.signal });
     void Promise.resolve(register).catch(() => undefined);
     return () => lifecycle.abort();
-  }, []);
+  }, [commit]);
 
-  const project = data?.projects.find((item) => item.id === selectedProjectId);
+  const project: Project | undefined = selectedProjectId === '' ? { id: '', name: '미분류', createdAt: '' } : data?.projects.find((item) => item.id === selectedProjectId);
   const projectMemos = useMemo(() => (data?.memos ?? []).filter((memo) => memo.projectId === selectedProjectId), [data, selectedProjectId]);
   const grouped = useMemo(() => { const map = new Map<string, Memo[]>(); projectMemos.forEach((memo) => { const key = dateKey(memo.createdAt); map.set(key, [...(map.get(key) ?? []), memo]); }); return [...map.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([date, memos]) => ({ date, memos: memos.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()) })); }, [projectMemos]);
   const latestSummaries = useMemo(() => {
@@ -407,50 +424,53 @@ export default function Home() {
     return [...summaries.values()];
   }, [data]);
   const selectedSummariesByDate = useMemo(() => new Map(latestSummaries.filter((summary) => summary.projectId === selectedProjectId).map((summary) => [summary.date, summary])), [latestSummaries, selectedProjectId]);
-  const allTasks = useMemo<TaskViewItem[]>(() => latestSummaries.flatMap((summary) => {
-    const projectName = data?.projects.find((item) => item.id === summary.projectId)?.name ?? '삭제된 프로젝트';
-    return summary.nextActions.map((item) => ({ ...item, summaryId: summary.id, projectId: summary.projectId, projectName, date: summary.date }));
-  }), [data, latestSummaries]);
-  const incompleteTasks = useMemo(() => allTasks.filter((item) => !item.completed), [allTasks]);
-  const completedTasks = useMemo(() => allTasks.filter((item) => item.completed), [allTasks]);
-  const today = dateKey(new Date().toISOString());
-  const todayTasks = useMemo(() => incompleteTasks.filter((item) => item.date === today), [incompleteTasks, today]);
+  const views = useMemo(() => (data ? buildViews(data) : []), [data]);
+  const today = todayKey();
+  const stats = useMemo(() => computeStats(views, data?.memos ?? [], today), [data, today, views]);
   const projectTodoCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    incompleteTasks.forEach((item) => counts.set(item.projectId, (counts.get(item.projectId) ?? 0) + 1));
+    views.forEach((item) => { if (!item.completed) counts.set(item.projectId, (counts.get(item.projectId) ?? 0) + 1); });
     return counts;
-  }, [incompleteTasks]);
-  const unresolved = useMemo(() => incompleteTasks.filter((item) => item.projectId === selectedProjectId).sort((a, b) => b.date.localeCompare(a.date)), [incompleteTasks, selectedProjectId]);
-  const visibleGlobalTasks = useMemo(() => {
-    const query = todoSearch.trim().toLocaleLowerCase('ko-KR');
-    return incompleteTasks
-      .filter((item) => !todoProjectFilter || item.projectId === todoProjectFilter)
-      .filter((item) => todoScope === 'all' || item.date === today)
-      .filter((item) => !query || item.text.toLocaleLowerCase('ko-KR').includes(query) || item.projectName.toLocaleLowerCase('ko-KR').includes(query))
-      .sort((a, b) => todoSort === 'recent' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
-  }, [incompleteTasks, todoProjectFilter, todoScope, todoSearch, todoSort, today]);
-  const globalTodoGroups = useMemo(() => (data?.projects ?? []).map((item) => ({ project: item, tasks: visibleGlobalTasks.filter((task) => task.projectId === item.id) })).filter((group) => group.tasks.length > 0), [data, visibleGlobalTasks]);
+  }, [views]);
+  const unresolved = useMemo(() => views.filter((item) => !item.completed && item.projectId === selectedProjectId).sort(byPriority(today)), [selectedProjectId, today, views]);
   if (!data) return <main className="loading">업무 노트를 여는 중…</main>;
 
-  const updateData = (updater: (current: AppData) => AppData) => setData((current) => current ? updater(current) : current);
+  const updateData = commit;
   const flash = (message: string) => setToast(message);
-  const saveMemo = () => { const content = draft; if (!content.trim() || !selectedProjectId) return; const now = new Date().toISOString(); updateData((current) => ({ ...current, memos: [...current.memos, { id: uid(), projectId: selectedProjectId, content, createdAt: now, updatedAt: now }] })); setDraft(''); setOpenDates((current) => new Set(current).add(dateKey(now))); requestAnimationFrame(() => inputRef.current?.focus()); flash('기록했어요'); };
+  const patchMemo = (memoId: string, patch: Partial<Memo>) => commit((current) => ({ ...current, memos: current.memos.map((memo) => memo.id === memoId ? { ...memo, ...patch, updatedAt: new Date().toISOString() } : memo) }));
+  const addMemo = (content: string, projectId: string) => { const memo = makeMemo(content, projectId); return commit((current) => ({ ...current, memos: [...current.memos, memo] })) ? memo : null; };
+  const saveMemo = () => { if (!draft.trim()) return; const memo = addMemo(draft, selectedProjectId); if (!memo) return; setDraft(''); setOpenDates((current) => new Set(current).add(dateKey(memo.createdAt))); requestAnimationFrame(() => inputRef.current?.focus()); flash('메모가 저장되었습니다.'); };
   const openProjectDialog = (item?: Project) => { setEditingProjectId(item?.id ?? null); setProjectName(item?.name ?? ''); setDialog('project'); };
   const saveProject = () => { const name = projectName.trim(); if (!name) return; if (editingProjectId) updateData((current) => ({ ...current, projects: current.projects.map((item) => item.id === editingProjectId ? { ...item, name } : item) })); else { const id = uid(); updateData((current) => ({ ...current, projects: [...current.projects, { id, name, createdAt: new Date().toISOString() }] })); setSelectedProjectId(id); setAppView('project'); } setDialog(null); };
-  const openMemoDialog = (memo: Memo) => { setEditingMemoId(memo.id); setMemoText(memo.content); setDialog('memo'); };
-  const saveEditedMemo = () => { if (!editingMemoId || !memoText.trim()) return; updateData((current) => ({ ...current, memos: current.memos.map((memo) => memo.id === editingMemoId ? { ...memo, content: memoText, updatedAt: new Date().toISOString() } : memo) })); setDialog(null); flash('수정했어요'); };
+  const openMemoDialog = (memo: Memo) => { setEditingMemoId(memo.id); setMemoText(memo.content); setMemoProjectId(memo.projectId); setDialog('memo'); };
+  const saveEditedMemo = () => { if (!editingMemoId || !memoText.trim()) return; const previous = data.memos.find((memo) => memo.id === editingMemoId); const stale = previous?.organize === 'pending' && previous.content !== memoText; if (!patchMemo(editingMemoId, { content: memoText, projectId: memoProjectId, ...(stale ? { organize: 'unorganized' as const } : {}) })) return; setDialog(null); flash('수정했어요'); };
   const openSummaryDialog = (date: string) => { const summary = selectedSummariesByDate.get(date); setSummaryDate(date); setSummaryText(summary?.rawText ?? ''); setDialog('summary'); };
   const saveSummary = () => { const rawText = summaryText.trim(); if (!rawText) return; const previous = selectedSummariesByDate.get(summaryDate); const now = new Date().toISOString(); const next: DailySummary = { id: previous?.id ?? uid(), projectId: selectedProjectId, date: summaryDate, rawText, ...parseSummary(rawText, previous), createdAt: previous?.createdAt ?? now, updatedAt: now }; updateData((current) => ({ ...current, summaries: [...current.summaries.filter((item) => item.projectId !== selectedProjectId || item.date !== summaryDate), next] })); setOpenSummaries((current) => new Set(current).add(summaryDate)); setDialog(null); flash('AI 정리를 저장했어요'); };
-  const setTodoCompleted = (summaryId: string, todoId: string, completed: boolean) => updateData((current) => ({ ...current, summaries: current.summaries.map((summary) => {
-    if (summary.id !== summaryId) return summary;
-    const todo = summary.nextActions.find((item) => item.id === todoId);
-    if (!todo) return summary;
-    return { ...summary, rawText: updateTodoInRawText(summary.rawText, todo.text, completed), nextActions: summary.nextActions.map((item) => item.id === todoId ? { ...item, completed } : item), updatedAt: new Date().toISOString() };
-  }) }));
+  const setCompleted = (key: string, completed: boolean) => { if (changeTask(key, (cur, now) => completePatch(cur, completed, now))) flash(completed ? '업무가 완료되었습니다.' : '업무가 미완료 상태로 변경되었습니다.'); };
+  const setTodoCompleted = (summaryId: string, todoId: string, completed: boolean) => setCompleted(`L:${summaryId}:${todoId}`, completed);
+  const changeTask = (key: string, make: (cur: TaskView, now: string) => TaskPatch) => {
+    const ref = views.find((item) => item.key === key)?.ref;
+    if (!ref) return false;
+    const now = new Date().toISOString();
+    return commit((current) => patchTask(current, ref, (cur) => make(cur, now), now));
+  };
   const openProjectView = (projectId: string) => { setSelectedProjectId(projectId); setAppView('project'); setProjectPickerOpen(false); };
-  const openTodosView = (projectId?: string) => { setTodoProjectFilter(projectId ?? null); setTodoScope('all'); setTodoSearch(''); setAppView('todos'); setProjectPickerOpen(false); };
-  const openTodayTodos = () => { setTodoProjectFilter(null); setTodoScope('today'); setTodoSearch(''); setAppView('todos'); setProjectPickerOpen(false); };
-  const confirmDelete = () => { if (!deleteTarget) return; if (deleteTarget.type === 'memo') updateData((current) => ({ ...current, memos: current.memos.filter((item) => item.id !== deleteTarget.id) })); else if (deleteTarget.type === 'summary') updateData((current) => ({ ...current, summaries: current.summaries.filter((item) => item.id !== deleteTarget.id) })); else { const remaining = data.projects.filter((item) => item.id !== deleteTarget.id); updateData((current) => ({ projects: remaining, memos: current.memos.filter((item) => item.projectId !== deleteTarget.id), summaries: current.summaries.filter((item) => item.projectId !== deleteTarget.id) })); if (selectedProjectId === deleteTarget.id) setSelectedProjectId(remaining[0]?.id ?? ''); } setDeleteTarget(null); flash('삭제했어요'); };
+  const openTodosView = (filter: TaskFilter = 'all', projectId: string | null = null) => { setTodoProjectFilter(projectId); setTodoFilter(filter); setAppView('todos'); setProjectPickerOpen(false); };
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    const { type, id } = deleteTarget;
+    const ok = commit((current) => {
+      if (type === 'memo') return { ...current, memos: current.memos.filter((item) => item.id !== id) };
+      if (type === 'summary') return { ...current, summaries: current.summaries.filter((item) => item.id !== id) };
+      if (type === 'task') return { ...current, tasks: current.tasks.filter((item) => `T:${item.id}` !== id) };
+      return { projects: current.projects.filter((item) => item.id !== id), memos: current.memos.filter((item) => item.projectId !== id), summaries: current.summaries.filter((item) => item.projectId !== id), tasks: current.tasks.filter((item) => item.projectId !== id) };
+    });
+    setDeleteTarget(null);
+    if (!ok) return;
+    if (type === 'project' && selectedProjectId === id) setSelectedProjectId(dataRef.current?.projects[0]?.id ?? '');
+    if (type === 'memo') setDialog(null);
+    flash('삭제했어요');
+  };
   const copyText = async (text: string, message: string) => { try { await navigator.clipboard.writeText(text); flash(message); } catch { flash('복사하지 못했어요'); } };
   const rawCopy = (date: string, memos: Memo[]) => { const ordered = [...memos].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()); return `[${project?.name ?? ''}]\n${date} 업무 기록\n\n${ordered.map((memo) => `${formatTime(memo.createdAt)}\n${memo.content}`).join('\n\n')}`; };
   const gptCopy = (date: string, memos: Memo[]) => `아래는 ${project?.name ?? ''} 프로젝트의 ${date} 업무 기록입니다.
@@ -519,11 +539,98 @@ ${rawCopy(date, memos)}`;
     flash('로그아웃했어요. 기록은 이 기기에 남아 있어요.');
   };
   const syncNow = () => {
-    if (!session || !data) return;
-    queueUpload(data, session.user.id, 0);
+    if (!session) return;
+    queueUpload(session.user.id, 0);
     flash('동기화를 시작했어요');
   };
-  const mobileTitle = appView === 'home' ? '홈' : appView === 'todos' ? '미완료 업무' : project?.name ?? '프로젝트 선택';
+
+  const analyzeMemo = async (memoId: string, force = false) => {
+    const current = dataRef.current;
+    const memo = current?.memos.find((item) => item.id === memoId);
+    if (!current || !memo || analyzingRef.current.has(memoId) || memoState(memo) === 'analyzing') return;
+    const projectNames = current.projects.map((item) => item.name);
+    const hash = memoHash(memo, projectNames);
+    const nothingFound = '등록할 업무를 찾지 못했어요. 메모를 확인해주세요.';
+    if (!force && memo.analysis?.hash === hash) {
+      // 같은 원문은 저장된 분석 결과를 재사용한다 (중복 AI 호출 방지).
+      if (!memo.analysis.suggestions.length) { flash(nothingFound); return; }
+      if (memo.organize !== 'pending') patchMemo(memoId, { organize: 'pending', analysisError: undefined });
+      setReview({ memoId, manual: false });
+      return;
+    }
+    const before = memo.organize;
+    analyzingRef.current.add(memoId);
+    patchMemo(memoId, { organize: 'analyzing', analysisStartedAt: new Date().toISOString(), analysisError: undefined });
+    flash('메모에서 해야 할 업무를 정리하고 있어요.');
+    const result = await requestAnalysis(memo.content, projectNames, todayKey());
+    analyzingRef.current.delete(memoId);
+    if (!result.ok) {
+      if (result.reason === 'not_configured') { patchMemo(memoId, { organize: before }); flash(result.message); setReview({ memoId, manual: true }); return; }
+      patchMemo(memoId, { organize: 'failed', analysisError: result.message });
+      flash('업무 분석에 실패했어요. 원본 메모는 저장되어 있습니다.');
+      return;
+    }
+    const analysis = { hash, at: new Date().toISOString(), source: 'ai' as const, suggestions: result.suggestions };
+    if (!result.suggestions.length) { patchMemo(memoId, { organize: 'unorganized', analysis }); flash(nothingFound); return; }
+    patchMemo(memoId, { organize: 'pending', analysis });
+    // 다른 메모를 작성 중이거나 다른 창을 보고 있으면 방해하지 않고 등록대기로만 남긴다.
+    const active = document.activeElement;
+    const typing = (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) && active.value.trim().length > 0;
+    if (typing || document.querySelector('[role="dialog"]')) flash('분석이 끝났어요. 미정리 메모에서 결과를 확인하세요.');
+    else setReview({ memoId, manual: false });
+  };
+
+  const openMini = () => { const opened = window.open(appUrl(true), MINI_WINDOW, 'popup=yes,width=370,height=760'); if (!opened) { flash('팝업이 차단됐어요. 이 사이트의 팝업을 허용해주세요.'); setMiniHelpOpen(true); } else opened.focus(); };
+  const api: WorkApi = {
+    data, views, today, mini: mode === 'mini', syncLabel,
+    saveMemo: (text, projectId) => { const memo = addMemo(text, projectId); if (memo) flash('메모가 저장되었습니다.'); return !!memo; },
+    analyzeText: (text, projectId) => { const memo = addMemo(text, projectId); if (memo) void analyzeMemo(memo.id); return !!memo; },
+    analyzeMemo: (memoId, force) => void analyzeMemo(memoId, force),
+    setCompleted,
+    setStatus: (key, status) => { if (changeTask(key, (cur, now) => statusPatch(cur, status, now))) flash(status === '완료' ? '업무가 완료되었습니다.' : '업무 상태가 변경되었습니다.'); },
+    updateTask: (key, patch, status) => { if (changeTask(key, (cur, now) => ({ ...patch, ...(status && status !== cur.status ? statusPatch(cur, status, now) : {}) }))) flash('업무 정보를 저장했어요.'); },
+    checkTask: (key, note, nextCheckDate) => { if (changeTask(key, (cur, now) => checkPatch(cur, note, nextCheckDate, now))) flash('업무 확인 내역이 기록되었습니다.'); },
+    deleteTask: (key) => setDeleteTarget({ type: 'task', id: key, label: '이 업무' }),
+    registerRows: (memoId, rows) => {
+      let result = { created: 0, updated: 0 };
+      const ok = commit((current) => { const next = registerRows(current, memoId, rows, new Date().toISOString()); result = { created: next.created, updated: next.updated }; return next.created + next.updated > 0 ? next.data : current; });
+      if (!ok) return { created: 0, updated: 0 };
+      const count = result.created + result.updated;
+      flash(count ? `업무 ${count}건이 등록되었습니다.` : '등록할 업무를 선택해주세요.');
+      return result;
+    },
+    markReference: (memoId) => { if (patchMemo(memoId, { organize: 'done', reference: true, organizedAt: new Date().toISOString(), analysisError: undefined })) flash('참고용 메모로 정리했어요.'); },
+    setMemoProject: (memoId, projectId) => { if (patchMemo(memoId, { projectId })) flash('프로젝트를 변경했어요.'); },
+    editMemo: openMemoDialog,
+    openDetail: setDetailKey,
+    openReview: (memoId, manual = false) => setReview({ memoId, manual }),
+    openMini,
+    openFull: () => { window.open(appUrl(false), 'work-note-full'); },
+    openMiniHelp: () => setMiniHelpOpen(true),
+    goTodos: openTodosView,
+    goMemos: () => { setAppView('memos'); setProjectPickerOpen(false); },
+    goProject: openProjectView,
+    flash,
+    copy: (text, message) => void copyText(text, message),
+  };
+  const hasUnassigned = data.memos.some((memo) => memo.projectId === '') || data.tasks.some((task) => task.projectId === '');
+  const mobileTitle = appView === 'home' ? '홈' : appView === 'todos' ? '미완료 업무' : appView === 'memos' ? '미정리 메모' : appView === 'report' ? '업무보고' : project?.name ?? '프로젝트 선택';
+
+  const overlays = <>
+    <Dialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen}><DialogContent className="app-dialog sync-dialog"><DialogHeader><DialogTitle>기기 간 동기화</DialogTitle><DialogDescription>기록은 이 기기의 localStorage에 먼저 저장되고, 로그인하면 Supabase에도 안전하게 복사됩니다.</DialogDescription></DialogHeader>
+      {!isSupabaseConfigured ? <div className="sync-info warning"><CloudOff size={18} /><div><strong>Supabase 연결 정보가 아직 없어요.</strong><p>프로젝트 URL과 공개용 키를 연결하면 동기화를 사용할 수 있어요.</p></div></div> : session ? <div className="sync-account"><div className="sync-info"><Cloud size={18} /><div><strong>{syncLabel}</strong><p>{session.user.email}</p></div></div><p className="sync-help">휴대폰과 PC에서 같은 Google 계정으로 로그인하면 같은 업무 기록이 표시됩니다.</p><DialogFooter><button className="button-secondary signout-button" onClick={() => void signOut()}><LogOut size={14} /> 로그아웃</button><button className="button-primary sync-now-button" onClick={syncNow} disabled={syncStatus === 'syncing'}><RefreshCw size={14} /> 지금 동기화</button></DialogFooter></div> : <div className="sync-login"><button className="google-login-button" onClick={() => void signInWithGoogle()} disabled={authBusy}><span className="google-mark" aria-hidden="true">G</span>{authBusy ? 'Google 연결 중…' : 'Google로 로그인'}</button><p>휴대폰과 PC에서 같은 Google 계정을 선택하세요. 한 번 연결하면 로그인 메일을 다시 받을 필요가 없어요.</p>{authMessage && <output className="auth-message">{authMessage}</output>}<details className="email-fallback"><summary>이메일 링크로 로그인</summary><div className="email-fallback-fields"><label htmlFor="sync-email">로그인 이메일</label><input id="sync-email" className="dialog-input" type="email" inputMode="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && resendSeconds === 0 && void sendMagicLink()} placeholder="name@example.com" /><p>Google 로그인을 사용할 수 없을 때만 이용하세요.</p><button className="button-secondary email-login-button" onClick={() => void sendMagicLink()} disabled={!email.trim() || authBusy || resendSeconds > 0}>{authBusy ? '보내는 중…' : resendSeconds > 0 ? `${resendSeconds}초 후 다시 가능` : '로그인 링크 보내기'}</button></div></details><DialogFooter><button className="button-secondary" onClick={() => setSyncDialogOpen(false)}>나중에</button></DialogFooter></div>}
+    </DialogContent></Dialog>
+    <Dialog open={dialog === 'project'} onOpenChange={(open) => !open && setDialog(null)}><DialogContent className="app-dialog"><DialogHeader><DialogTitle>{editingProjectId ? '프로젝트 이름 수정' : '새 프로젝트'}</DialogTitle><DialogDescription>업무를 모아둘 프로젝트 이름을 입력하세요.</DialogDescription></DialogHeader><input className="dialog-input" autoFocus value={projectName} onChange={(e) => setProjectName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && saveProject()} placeholder="프로젝트 이름" /><DialogFooter><button className="button-secondary" onClick={() => setDialog(null)}>취소</button><button className="button-primary" onClick={saveProject} disabled={!projectName.trim()}>저장</button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={dialog === 'memo'} onOpenChange={(open) => !open && setDialog(null)}><DialogContent className="app-dialog wide"><DialogHeader><DialogTitle>기록 수정</DialogTitle><DialogDescription>원문과 프로젝트를 수정합니다. 작성 시간은 유지돼요.</DialogDescription></DialogHeader><select className="dialog-input" value={memoProjectId} onChange={(e) => setMemoProjectId(e.target.value)} aria-label="메모 프로젝트"><option value="">미분류</option>{data.projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><textarea className="dialog-textarea" value={memoText} onChange={(e) => setMemoText(e.target.value)} rows={8} /><DialogFooter><button className="button-secondary danger" onClick={() => editingMemoId && setDeleteTarget({ type: 'memo', id: editingMemoId, label: '이 기록' })}>삭제</button><button className="button-secondary" onClick={() => setDialog(null)}>취소</button><button className="button-primary" onClick={saveEditedMemo} disabled={!memoText.trim()}>저장</button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={dialog === 'summary'} onOpenChange={(open) => !open && setDialog(null)}><DialogContent className="app-dialog summary-dialog"><DialogHeader><DialogTitle>{formatDateTitle(summaryDate || '2026-09-03')} AI 정리</DialogTitle><DialogDescription>ChatGPT에서 정리한 결과 전체를 그대로 붙여넣으세요. 원문 기록은 바뀌지 않아요.</DialogDescription></DialogHeader><textarea className="dialog-textarea summary-input" value={summaryText} onChange={(e) => setSummaryText(e.target.value)} placeholder={'[현재 상황]\n\n[결정 사항]\n- \n\n[진행 사항]\n- [x] \n\n[다음 할 일]\n- [ ] \n\n[메모]'} rows={18} /><DialogFooter><button className="button-secondary" onClick={() => setDialog(null)}>취소</button><button className="button-primary" onClick={saveSummary} disabled={!summaryText.trim()}>저장</button></DialogFooter></DialogContent></Dialog>
+    <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}><AlertDialogContent className="app-alert"><AlertDialogHeader><AlertDialogTitle>{deleteTarget?.label}을 삭제할까요?</AlertDialogTitle><AlertDialogDescription>{deleteTarget?.type === 'project' ? '프로젝트에 속한 기록과 AI 정리, 업무도 함께 삭제되며 되돌릴 수 없어요.' : '삭제한 내용은 되돌릴 수 없어요.'}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>취소</AlertDialogCancel><AlertDialogAction className="delete-button" onClick={confirmDelete}>삭제</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    {review && <ReviewDialog api={api} memoId={review.memoId} manual={review.manual} onClose={() => setReview(null)} />}
+    {detailKey && <TaskDetailDialog api={api} taskKey={detailKey} onClose={() => setDetailKey(null)} />}
+    <MiniHelpDialog open={miniHelpOpen} onOpenChange={setMiniHelpOpen} miniUrl={appUrl(true)} onCopy={() => void copyText(appUrl(true), '미니모드 주소를 복사했어요')} onLaunch={openMini} />
+    {toast && <div className="toast" role="status"><Check size={15} /> {toast}</div>}
+  </>;
+
+  if (mode === 'mini') return <><MiniView api={api} />{overlays}</>;
 
   return <main className="app-shell">
     <aside className="sidebar">
@@ -531,27 +638,32 @@ ${rawCopy(date, memos)}`;
       <button className="new-project" onClick={() => openProjectDialog()}><Plus size={16} /> 새 프로젝트</button>
       <nav className="global-nav" aria-label="업무 전체 메뉴">
         <button className={appView === 'home' ? 'active' : ''} onClick={() => setAppView('home')}><HomeIcon size={17} /><span>홈</span></button>
-        <button className={appView === 'todos' && !todoProjectFilter ? 'active' : ''} onClick={() => openTodosView()}><ListChecks size={17} /><span>미완료 업무</span><b>{incompleteTasks.length}</b></button>
+        <button className={appView === 'todos' && todoProjectFilter === null ? 'active' : ''} onClick={() => openTodosView()}><ListChecks size={17} /><span>미완료 업무</span><b>{stats.open}</b></button>
+        <button className={appView === 'memos' ? 'active' : ''} onClick={api.goMemos}><Inbox size={17} /><span>미정리 메모</span><b>{stats.unorganized}</b></button>
+        <button className={appView === 'report' ? 'active' : ''} onClick={() => setAppView('report')}><FileText size={17} /><span>업무보고</span></button>
+        <div className="wk-nav-mini"><button onClick={openMini}><PictureInPicture2 size={17} /><span>미니모드</span></button><button aria-label="미니모드 안내" onClick={() => setMiniHelpOpen(true)}>?</button></div>
       </nav>
       <div className="sidebar-section-title">프로젝트</div>
       <nav className="project-list" aria-label="프로젝트 목록">{data.projects.map((item) => { const count = projectTodoCounts.get(item.id) ?? 0; return <div key={item.id} className={`project-row ${appView === 'project' && item.id === selectedProjectId ? 'selected' : ''}`}>
         <button className="project-select" onClick={() => openProjectView(item.id)}><span>{item.name}</span><small>{count || ''}</small></button>
         <DropdownMenu><DropdownMenuTrigger className="icon-button project-more" aria-label={`${item.name} 메뉴`}><MoreHorizontal size={16} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => openProjectDialog(item)}>이름 수정</DropdownMenuItem><DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget({ type: 'project', id: item.id, label: item.name })}>프로젝트 삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
-      </div>; })}</nav>
+      </div>; })}{hasUnassigned && <div className={`project-row ${appView === 'project' && selectedProjectId === '' ? 'selected' : ''}`}><button className="project-select" onClick={() => openProjectView('')}><span>미분류</span><small>{projectTodoCounts.get('') || ''}</small></button></div>}</nav>
       <button className={`sync-button ${session ? syncStatus : 'local'}`} onClick={() => setSyncDialogOpen(true)}>{syncStatus === 'syncing' || syncStatus === 'connecting' ? <RefreshCw size={15} className="spin" /> : syncStatus === 'offline' || syncStatus === 'error' || !isSupabaseConfigured ? <CloudOff size={15} /> : <Cloud size={15} />}<span>{syncLabel}</span></button>
     </aside>
 
     <section className="workspace">
-      <header className="mobile-header"><button className="mobile-project-button" onClick={() => setProjectPickerOpen(!projectPickerOpen)}>{mobileTitle} <ChevronDown size={16} /></button><div className="mobile-header-actions"><button className={`mobile-sync ${session ? syncStatus : 'local'}`} onClick={() => setSyncDialogOpen(true)} aria-label={syncLabel}>{syncStatus === 'syncing' || syncStatus === 'connecting' ? <RefreshCw size={18} className="spin" /> : syncStatus === 'offline' || syncStatus === 'error' || !isSupabaseConfigured ? <CloudOff size={18} /> : <Cloud size={18} />}</button><button className="mobile-add" onClick={() => openProjectDialog()} aria-label="새 프로젝트"><Plus size={19} /></button>{appView === 'project' && project && <DropdownMenu><DropdownMenuTrigger className="mobile-more" aria-label="현재 프로젝트 메뉴"><MoreHorizontal size={19} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => openProjectDialog(project)}>이름 수정</DropdownMenuItem><DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget({ type: 'project', id: project.id, label: project.name })}>프로젝트 삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</div>
-        {projectPickerOpen && <div className="mobile-project-menu"><button className={appView === 'home' ? 'active' : ''} onClick={() => { setAppView('home'); setProjectPickerOpen(false); }}><span className="mobile-menu-label"><HomeIcon size={16} /> 홈</span></button><button className={appView === 'todos' && !todoProjectFilter ? 'active' : ''} onClick={() => openTodosView()}><span className="mobile-menu-label"><ListChecks size={16} /> 미완료 업무</span><span>{incompleteTasks.length || ''}</span></button><div className="mobile-menu-divider">프로젝트</div>{data.projects.map((item) => <button key={item.id} className={appView === 'project' && item.id === selectedProjectId ? 'active' : ''} onClick={() => openProjectView(item.id)}>{item.name}<span>{projectTodoCounts.get(item.id) || ''}</span></button>)}</div>}
+      <header className="mobile-header"><button className="mobile-project-button" onClick={() => setProjectPickerOpen(!projectPickerOpen)}>{mobileTitle} <ChevronDown size={16} /></button><div className="mobile-header-actions"><button className={`mobile-sync ${session ? syncStatus : 'local'}`} onClick={() => setSyncDialogOpen(true)} aria-label={syncLabel}>{syncStatus === 'syncing' || syncStatus === 'connecting' ? <RefreshCw size={18} className="spin" /> : syncStatus === 'offline' || syncStatus === 'error' || !isSupabaseConfigured ? <CloudOff size={18} /> : <Cloud size={18} />}</button><button className="mobile-add" onClick={() => openProjectDialog()} aria-label="새 프로젝트"><Plus size={19} /></button>{appView === 'project' && project?.id && <DropdownMenu><DropdownMenuTrigger className="mobile-more" aria-label="현재 프로젝트 메뉴"><MoreHorizontal size={19} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => openProjectDialog(project)}>이름 수정</DropdownMenuItem><DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget({ type: 'project', id: project.id, label: project.name })}>프로젝트 삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</div>
+        {projectPickerOpen && <div className="mobile-project-menu"><button className={appView === 'home' ? 'active' : ''} onClick={() => { setAppView('home'); setProjectPickerOpen(false); }}><span className="mobile-menu-label"><HomeIcon size={16} /> 홈</span></button><button className={appView === 'todos' && !todoProjectFilter ? 'active' : ''} onClick={() => openTodosView()}><span className="mobile-menu-label"><ListChecks size={16} /> 미완료 업무</span><span>{stats.open || ''}</span></button><button className={appView === 'memos' ? 'active' : ''} onClick={api.goMemos}><span className="mobile-menu-label"><Inbox size={16} /> 미정리 메모</span><span>{stats.unorganized || ''}</span></button><button className={appView === 'report' ? 'active' : ''} onClick={() => { setAppView('report'); setProjectPickerOpen(false); }}><span className="mobile-menu-label"><FileText size={16} /> 업무보고</span></button><div className="mobile-menu-divider">프로젝트</div>{data.projects.map((item) => <button key={item.id} className={appView === 'project' && item.id === selectedProjectId ? 'active' : ''} onClick={() => openProjectView(item.id)}>{item.name}<span>{projectTodoCounts.get(item.id) || ''}</span></button>)}{hasUnassigned && <button className={appView === 'project' && selectedProjectId === '' ? 'active' : ''} onClick={() => openProjectView('')}>미분류<span>{projectTodoCounts.get('') || ''}</span></button>}</div>}
       </header>
       <div className="content">
-        {appView === 'home' && <HomeDashboard projects={data.projects} incompleteTasks={incompleteTasks} completedCount={completedTasks.length} todayCount={todayTasks.length} projectTodoCounts={projectTodoCounts} onOpenTodos={openTodosView} onOpenToday={openTodayTodos} onToggle={setTodoCompleted} />}
-        {appView === 'todos' && <GlobalTodoView total={incompleteTasks.length} groups={globalTodoGroups} visibleCount={visibleGlobalTasks.length} projectFilterName={todoProjectFilter ? data.projects.find((item) => item.id === todoProjectFilter)?.name : undefined} scope={todoScope} sort={todoSort} search={todoSearch} collapsedProjects={collapsedTodoProjects} onScopeChange={setTodoScope} onSortChange={() => setTodoSort((current) => current === 'recent' ? 'oldest' : 'recent')} onSearchChange={setTodoSearch} onClearProjectFilter={() => setTodoProjectFilter(null)} onToggleProject={(projectId) => setCollapsedTodoProjects((current) => { const next = new Set(current); if (next.has(projectId)) next.delete(projectId); else next.add(projectId); return next; })} onToggle={setTodoCompleted} />}
+        {appView === 'home' && <HomeView api={api} />}
+        {appView === 'todos' && <TodosView api={api} filter={todoFilter} projectId={todoProjectFilter} onFilter={setTodoFilter} onClearProject={() => setTodoProjectFilter(null)} />}
+        {appView === 'memos' && <MemoInboxView api={api} />}
+        {appView === 'report' && <ReportView api={api} />}
         {appView === 'project' && <><div className="desktop-title"><h1>{project?.name ?? '프로젝트를 만들어주세요'}</h1><p>떠오르는 내용을 그대로 남겨두세요.</p></div>
           {project && <div className="quick-entry"><textarea ref={inputRef} value={draft} rows={3} placeholder="메모하거나 대화를 그대로 붙여넣으세요" onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); saveMemo(); } }} aria-label="빠른 업무 기록" /><div className="entry-footer"><span>Enter로 기록 · Shift + Enter로 줄바꿈</span><button onClick={saveMemo} disabled={!draft.trim()}>기록</button></div></div>}
 
-          {unresolved.length > 0 && <section className={`todo-overview ${showTodos ? 'open' : ''}`}><button className="todo-overview-heading" onClick={() => setShowTodos(!showTodos)}><span><ChevronRight size={16} /> 미완료 업무 <b>{unresolved.length}</b></span><small>{showTodos ? '접기' : '펼치기'}</small></button>{showTodos && <div className="todo-overview-list">{unresolved.map((todo) => <label key={`${todo.summaryId}:${todo.id}`} className="todo-row"><Checkbox checked={todo.completed} onCheckedChange={(checked) => setTodoCompleted(todo.summaryId, todo.id, checked === true)} /><span>{todo.text}</span><time>{shortDate(todo.date)}</time></label>)}</div>}</section>}
+          {unresolved.length > 0 && <section className={`todo-overview ${showTodos ? 'open' : ''}`}><button className="todo-overview-heading" onClick={() => setShowTodos(!showTodos)}><span><ChevronRight size={16} /> 미완료 업무 <b>{unresolved.length}</b></span><small>{showTodos ? '접기' : '펼치기'}</small></button>{showTodos && <TaskList items={unresolved} api={api} empty="" showProject={false} />}</section>}
 
           <div className="date-list">{grouped.map(({ date, memos }, index) => { const isOpen = openDates.has(date) || (index === 0 && openDates.size === 0); const summary = selectedSummariesByDate.get(date); const summaryOpen = openSummaries.has(date); return <section className="date-group" key={date}>
           <div className="date-heading"><button className="date-toggle" onClick={() => setOpenDates((current) => { const next = new Set(current); next.has(date) ? next.delete(date) : next.add(date); return next; })}>{isOpen ? <ChevronDown size={17} /> : <ChevronRight size={17} />}<span>{formatDateTitle(date)}</span><small>· {memos.length}개 기록</small></button><div className="date-actions"><button onClick={() => copyText(rawCopy(date, memos), '날짜 기록을 복사했어요')}><Copy size={14} /><span>복사</span></button><button onClick={() => copyText(gptCopy(date, memos), 'GPT용 기록을 복사했어요')}><Clipboard size={14} /><span>GPT용</span></button><button className={summary ? 'summary-ready' : ''} onClick={() => summary ? setOpenSummaries((current) => { const next = new Set(current); next.has(date) ? next.delete(date) : next.add(date); return next; }) : openSummaryDialog(date)}><Sparkles size={14} /> AI 정리</button></div></div>
@@ -563,50 +675,15 @@ ${rawCopy(date, memos)}`;
             {summary.note && <SummarySection title="메모"><p>{summary.note}</p></SummarySection>}
             {!summary.currentStatus && !summary.decisions.length && !summary.progress.length && !summary.nextActions.length && !summary.note && <div className="unparsed"><p>형식을 나누어 읽지 못해 원문을 그대로 보여드려요.</p><pre>{summary.rawText}</pre></div>}
           </div>}
-          {isOpen && <div className="memo-list">{memos.map((memo) => { const long = memo.content.length > 180 || memo.content.split('\n').length > 4; const expanded = expandedMemos.has(memo.id); return <article className="memo" key={memo.id}><time>{formatTime(memo.createdAt)}</time><div className="memo-body"><div className={`memo-text ${long && !expanded ? 'clamped' : ''}`}>{memo.content}</div>{long && <button className="expand-button" onClick={() => setExpandedMemos((current) => { const next = new Set(current); next.has(memo.id) ? next.delete(memo.id) : next.add(memo.id); return next; })}>{expanded ? '접기' : '전체 보기'}</button>}</div><DropdownMenu><DropdownMenuTrigger className="icon-button memo-more" aria-label="기록 메뉴"><MoreHorizontal size={17} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => openMemoDialog(memo)}>수정</DropdownMenuItem><DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget({ type: 'memo', id: memo.id, label: '이 기록' })}>삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu></article>; })}</div>}
+          {isOpen && <div className="memo-list">{memos.map((memo) => { const long = memo.content.length > 180 || memo.content.split('\n').length > 4; const expanded = expandedMemos.has(memo.id); return <article className="memo" key={memo.id}><time>{formatTime(memo.createdAt)}</time><div className="memo-body"><div className={`memo-text ${long && !expanded ? 'clamped' : ''}`}>{memo.content}</div>{isInboxMemo(memo) && <button className={`wk-state ${memoState(memo)}`} onClick={() => memoState(memo) === 'pending' ? setReview({ memoId: memo.id, manual: false }) : api.goMemos()}>{MEMO_STATE_LABEL[memoState(memo)]}</button>}{long && <button className="expand-button" onClick={() => setExpandedMemos((current) => { const next = new Set(current); next.has(memo.id) ? next.delete(memo.id) : next.add(memo.id); return next; })}>{expanded ? '접기' : '전체 보기'}</button>}</div><DropdownMenu><DropdownMenuTrigger className="icon-button memo-more" aria-label="기록 메뉴"><MoreHorizontal size={17} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => void analyzeMemo(memo.id)}>AI 업무 정리</DropdownMenuItem><DropdownMenuItem onClick={() => setReview({ memoId: memo.id, manual: true })}>업무 직접 등록</DropdownMenuItem><DropdownMenuItem onClick={() => openMemoDialog(memo)}>수정 · 프로젝트 변경</DropdownMenuItem><DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget({ type: 'memo', id: memo.id, label: '이 기록' })}>삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu></article>; })}</div>}
           </section>; })}{project && grouped.length === 0 && <div className="empty-state"><p>아직 기록이 없어요.</p><span>위 입력창에 첫 업무를 남겨보세요.</span></div>}</div></>}
       </div>
     </section>
 
-    <nav className="mobile-bottom-nav" aria-label="주요 메뉴"><button className={appView === 'home' ? 'active' : ''} onClick={() => setAppView('home')}><HomeIcon size={20} /><span>홈</span></button><button className={appView === 'todos' ? 'active' : ''} onClick={() => openTodosView()}><span className="mobile-nav-icon"><ListChecks size={20} />{incompleteTasks.length > 0 && <b>{incompleteTasks.length}</b>}</span><span>미완료</span></button><button className={appView === 'project' ? 'active' : ''} onClick={() => project && openProjectView(project.id)}><FolderOpen size={20} /><span>프로젝트</span></button></nav>
+    <nav className="mobile-bottom-nav" aria-label="주요 메뉴"><button className={appView === 'home' ? 'active' : ''} onClick={() => setAppView('home')}><HomeIcon size={20} /><span>홈</span></button><button className={appView === 'todos' ? 'active' : ''} onClick={() => openTodosView()}><span className="mobile-nav-icon"><ListChecks size={20} />{stats.open > 0 && <b>{stats.open}</b>}</span><span>미완료</span></button><button className={appView === 'project' ? 'active' : ''} onClick={() => project && openProjectView(project.id)}><FolderOpen size={20} /><span>프로젝트</span></button></nav>
 
-    <Dialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen}><DialogContent className="app-dialog sync-dialog"><DialogHeader><DialogTitle>기기 간 동기화</DialogTitle><DialogDescription>기록은 이 기기의 localStorage에 먼저 저장되고, 로그인하면 Supabase에도 안전하게 복사됩니다.</DialogDescription></DialogHeader>
-      {!isSupabaseConfigured ? <div className="sync-info warning"><CloudOff size={18} /><div><strong>Supabase 연결 정보가 아직 없어요.</strong><p>프로젝트 URL과 공개용 키를 연결하면 동기화를 사용할 수 있어요.</p></div></div> : session ? <div className="sync-account"><div className="sync-info"><Cloud size={18} /><div><strong>{syncLabel}</strong><p>{session.user.email}</p></div></div><p className="sync-help">휴대폰과 PC에서 같은 Google 계정으로 로그인하면 같은 업무 기록이 표시됩니다.</p><DialogFooter><button className="button-secondary signout-button" onClick={() => void signOut()}><LogOut size={14} /> 로그아웃</button><button className="button-primary sync-now-button" onClick={syncNow} disabled={syncStatus === 'syncing'}><RefreshCw size={14} /> 지금 동기화</button></DialogFooter></div> : <div className="sync-login"><button className="google-login-button" onClick={() => void signInWithGoogle()} disabled={authBusy}><span className="google-mark" aria-hidden="true">G</span>{authBusy ? 'Google 연결 중…' : 'Google로 로그인'}</button><p>휴대폰과 PC에서 같은 Google 계정을 선택하세요. 한 번 연결하면 로그인 메일을 다시 받을 필요가 없어요.</p>{authMessage && <output className="auth-message">{authMessage}</output>}<details className="email-fallback"><summary>이메일 링크로 로그인</summary><div className="email-fallback-fields"><label htmlFor="sync-email">로그인 이메일</label><input id="sync-email" className="dialog-input" type="email" inputMode="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && resendSeconds === 0 && void sendMagicLink()} placeholder="name@example.com" /><p>Google 로그인을 사용할 수 없을 때만 이용하세요.</p><button className="button-secondary email-login-button" onClick={() => void sendMagicLink()} disabled={!email.trim() || authBusy || resendSeconds > 0}>{authBusy ? '보내는 중…' : resendSeconds > 0 ? `${resendSeconds}초 후 다시 가능` : '로그인 링크 보내기'}</button></div></details><DialogFooter><button className="button-secondary" onClick={() => setSyncDialogOpen(false)}>나중에</button></DialogFooter></div>}
-    </DialogContent></Dialog>
-    <Dialog open={dialog === 'project'} onOpenChange={(open) => !open && setDialog(null)}><DialogContent className="app-dialog"><DialogHeader><DialogTitle>{editingProjectId ? '프로젝트 이름 수정' : '새 프로젝트'}</DialogTitle><DialogDescription>업무를 모아둘 프로젝트 이름을 입력하세요.</DialogDescription></DialogHeader><input className="dialog-input" autoFocus value={projectName} onChange={(e) => setProjectName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && saveProject()} placeholder="프로젝트 이름" /><DialogFooter><button className="button-secondary" onClick={() => setDialog(null)}>취소</button><button className="button-primary" onClick={saveProject} disabled={!projectName.trim()}>저장</button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={dialog === 'memo'} onOpenChange={(open) => !open && setDialog(null)}><DialogContent className="app-dialog wide"><DialogHeader><DialogTitle>기록 수정</DialogTitle><DialogDescription>원문을 수정합니다. 작성 시간은 유지돼요.</DialogDescription></DialogHeader><textarea className="dialog-textarea" value={memoText} onChange={(e) => setMemoText(e.target.value)} rows={8} /><DialogFooter><button className="button-secondary" onClick={() => setDialog(null)}>취소</button><button className="button-primary" onClick={saveEditedMemo} disabled={!memoText.trim()}>저장</button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={dialog === 'summary'} onOpenChange={(open) => !open && setDialog(null)}><DialogContent className="app-dialog summary-dialog"><DialogHeader><DialogTitle>{formatDateTitle(summaryDate || '2026-09-03')} AI 정리</DialogTitle><DialogDescription>ChatGPT에서 정리한 결과 전체를 그대로 붙여넣으세요. 원문 기록은 바뀌지 않아요.</DialogDescription></DialogHeader><textarea className="dialog-textarea summary-input" value={summaryText} onChange={(e) => setSummaryText(e.target.value)} placeholder={'[현재 상황]\n\n[결정 사항]\n- \n\n[진행 사항]\n- [x] \n\n[다음 할 일]\n- [ ] \n\n[메모]'} rows={18} /><DialogFooter><button className="button-secondary" onClick={() => setDialog(null)}>취소</button><button className="button-primary" onClick={saveSummary} disabled={!summaryText.trim()}>저장</button></DialogFooter></DialogContent></Dialog>
-    <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}><AlertDialogContent className="app-alert"><AlertDialogHeader><AlertDialogTitle>{deleteTarget?.label}을 삭제할까요?</AlertDialogTitle><AlertDialogDescription>{deleteTarget?.type === 'project' ? '프로젝트에 속한 기록과 AI 정리도 함께 삭제되며 되돌릴 수 없어요.' : '삭제한 내용은 되돌릴 수 없어요.'}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>취소</AlertDialogCancel><AlertDialogAction className="delete-button" onClick={confirmDelete}>삭제</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-    {toast && <div className="toast" role="status"><Check size={15} /> {toast}</div>}
+    {overlays}
   </main>;
-}
-
-function HomeDashboard({ projects, incompleteTasks, completedCount, todayCount, projectTodoCounts, onOpenTodos, onOpenToday, onToggle }: { projects: Project[]; incompleteTasks: TaskViewItem[]; completedCount: number; todayCount: number; projectTodoCounts: Map<string, number>; onOpenTodos: (projectId?: string) => void; onOpenToday: () => void; onToggle: (summaryId: string, todoId: string, completed: boolean) => void }) {
-  const activeProjects = projects.map((project) => ({ project, count: projectTodoCounts.get(project.id) ?? 0 })).filter((item) => item.count > 0).sort((a, b) => b.count - a.count);
-  const maxCount = Math.max(1, ...activeProjects.map((item) => item.count));
-  const nextTasks = [...incompleteTasks].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
-  return <section className="dashboard-view">
-    <header className="page-heading"><div><span className="eyebrow">오늘의 업무</span><h1>안녕하세요.</h1><p>현재 미완료 업무가 <strong>{incompleteTasks.length}건</strong> 있어요.</p></div><button className="heading-action" onClick={() => onOpenTodos()}>전체 업무 보기 <ChevronRight size={16} /></button></header>
-    <div className="status-cards">
-      <button onClick={() => onOpenTodos()}><span>전체 미완료</span><strong>{incompleteTasks.length}</strong><small>바로 확인하기</small></button>
-      <button onClick={onOpenToday}><span>오늘 등록됨</span><strong>{todayCount}</strong><small>오늘 할 일</small></button>
-      <div><span>완료한 업무</span><strong>{completedCount}</strong><small>누적 완료</small></div>
-    </div>
-    <section className="dashboard-section"><div className="section-heading"><div><h2>프로젝트별 미완료</h2><p>숫자를 누르면 해당 업무만 모아볼 수 있어요.</p></div></div>
-      {activeProjects.length > 0 ? <div className="project-workload">{activeProjects.map(({ project, count }) => <button key={project.id} onClick={() => onOpenTodos(project.id)}><span className="workload-name">{project.name}</span><span className="workload-track"><i style={{ width: `${Math.max(10, (count / maxCount) * 100)}%` }} /></span><strong>{count}</strong><ChevronRight size={17} /></button>)}</div> : <div className="dashboard-empty"><CheckCircle2 size={23} /><strong>남은 업무가 없어요.</strong><span>새 업무가 생기면 프로젝트 정리에 추가해보세요.</span></div>}
-    </section>
-    {nextTasks.length > 0 && <section className="dashboard-section"><div className="section-heading"><div><h2>바로 확인할 업무</h2><p>최근 등록된 업무부터 보여드려요.</p></div><button onClick={() => onOpenTodos()}>전체보기 <ChevronRight size={15} /></button></div><div className="dashboard-task-list">{nextTasks.map((task) => <label key={`${task.summaryId}:${task.id}`}><Checkbox checked={false} onCheckedChange={(checked) => onToggle(task.summaryId, task.id, checked === true)} /><span><strong>{task.text}</strong><small>{task.projectName}</small></span><time>{shortDate(task.date)}</time></label>)}</div></section>}
-  </section>;
-}
-
-function GlobalTodoView({ total, groups, visibleCount, projectFilterName, scope, sort, search, collapsedProjects, onScopeChange, onSortChange, onSearchChange, onClearProjectFilter, onToggleProject, onToggle }: { total: number; groups: { project: Project; tasks: TaskViewItem[] }[]; visibleCount: number; projectFilterName?: string; scope: 'all' | 'today'; sort: 'recent' | 'oldest'; search: string; collapsedProjects: Set<string>; onScopeChange: (scope: 'all' | 'today') => void; onSortChange: () => void; onSearchChange: (value: string) => void; onClearProjectFilter: () => void; onToggleProject: (projectId: string) => void; onToggle: (summaryId: string, todoId: string, completed: boolean) => void }) {
-  return <section className="global-todos-view">
-    <header className="page-heading"><div><span className="eyebrow">모든 프로젝트</span><h1>미완료 업무</h1><p>해야 할 일을 한곳에서 확인하고 바로 완료하세요.</p></div><strong className="total-count">총 {total}건</strong></header>
-    <div className="todo-toolbar"><div className="scope-buttons"><button className={scope === 'all' ? 'active' : ''} onClick={() => onScopeChange('all')}>전체</button><button className={scope === 'today' ? 'active' : ''} onClick={() => onScopeChange('today')}>오늘 등록</button><button onClick={onSortChange}><ArrowDownUp size={14} /> {sort === 'recent' ? '최근순' : '오래된순'}</button></div><label className="todo-search"><Search size={16} /><input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="업무 검색" aria-label="미완료 업무 검색" /></label></div>
-    {projectFilterName && <div className="active-filter"><span>{projectFilterName}</span><button onClick={onClearProjectFilter}>전체 프로젝트 보기</button></div>}
-    <div className="global-todo-summary">표시 중 <strong>{visibleCount}건</strong></div>
-    {groups.length > 0 ? <div className="todo-project-groups">{groups.map(({ project, tasks }) => { const collapsed = collapsedProjects.has(project.id); return <section key={project.id} className="todo-project-group"><button className="todo-project-heading" onClick={() => onToggleProject(project.id)} aria-expanded={!collapsed}><span>{collapsed ? <ChevronRight size={18} /> : <ChevronDown size={18} />}<strong>{project.name}</strong></span><b>{tasks.length}</b></button>{!collapsed && <div className="global-task-list">{tasks.map((task) => <label key={`${task.summaryId}:${task.id}`}><Checkbox checked={false} onCheckedChange={(checked) => onToggle(task.summaryId, task.id, checked === true)} /><span>{task.text}</span><time>{shortDate(task.date)}</time></label>)}</div>}</section>; })}</div> : <div className="dashboard-empty todo-empty"><CheckCircle2 size={24} /><strong>{total === 0 ? '모든 업무를 완료했어요.' : '조건에 맞는 업무가 없어요.'}</strong><span>{total === 0 ? '새 할 일이 생기면 이곳에 자동으로 모입니다.' : '검색어나 필터를 바꿔보세요.'}</span></div>}
-  </section>;
 }
 
 function SummarySection({ title, children }: { title: string; children: React.ReactNode }) { return <section className="summary-section"><h3>{title}</h3>{children}</section>; }
