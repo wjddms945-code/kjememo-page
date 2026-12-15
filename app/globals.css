@@ -248,3 +248,6 @@
 .proj-manage-open:disabled{opacity:1;cursor:default}.proj-manage-open{min-height:46px}.proj-manage-open small{min-width:18px;text-align:right}
 .proj-order-btn,.mobile-project-menu .proj-order-btn,.proj-manage-top .proj-order-btn{min-width:62px}
 .proj-order-btn:hover,.proj-order-btn.on:hover{background:transparent}.proj-manage-top{align-items:center}
+/* home memo form: tall fixed-height input */
+.wk-quick:not(.mini) textarea{min-height:240px;resize:none}
+@media(max-width:767px){.wk-quick:not(.mini) textarea{min-height:clamp(340px,50vh,440px)}}
