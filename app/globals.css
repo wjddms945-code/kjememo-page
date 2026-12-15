@@ -115,3 +115,18 @@
 .wk-chips.mini{flex:none;margin:9px 0 8px;gap:5px}.wk-chips.mini button{height:27px;padding:0 9px;font-size:12px}.wk-mini-body{flex:1;min-height:120px;overflow-y:auto;padding-bottom:12px}.wk-mini .wk-row{gap:8px;padding:8px 9px}.wk-mini .wk-title{font-size:13.5px}.wk-mini .wk-detail{padding:0 4px}
 @media(max-width:767px){.wk-kpis{grid-template-columns:1fr 1fr}.wk-report-grid{grid-template-columns:1fr}.wk-review-fields{grid-template-columns:1fr 1fr;margin-left:0}.wk-review-note,.wk-review-evidence,.wk-review-dup{margin-left:0}.wk-quick-actions>span{display:none}.wk-quick-actions button{flex:1}.wk-home-head{margin-top:6px}.wk-toolbar .todo-search{max-width:none}.wk-view .todo-search{height:36px}}
 @media(max-width:480px){.wk-review-fields label{grid-column:1/-1}.wk-review-dup{grid-template-columns:14px 1fr}.wk-review-dup select{grid-column:1/-1}.wk-check-line{flex-wrap:wrap}.wk-row{gap:8px;padding:9px 10px}}
+
+/* ── 홈 간소화 · 업무 등록 · 프로젝트 탭 ── */
+.wk-kpis.two{grid-template-columns:1fr 1fr;margin-top:12px}
+.wk-star{width:30px;height:30px;display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:#b6c0cd;cursor:pointer}.wk-star:hover{background:#f1f4f8}.wk-star.on{color:#e6a100}.wk-star.on svg{fill:#e6a100}
+.wk-row{grid-template-columns:18px minmax(0,1fr) auto auto}
+.wk-badge.purple{background:#f3edff;color:#6a3fb0}
+.wk-state.ok{background:#e6f6ec;color:#22693f}
+.wk-memo-head .wk-memo-more{margin-left:auto}
+.wk-select{height:36px;padding:0 9px;border:1px solid #dfe5ec;border-radius:8px;background:#fff;color:#42526a;font-size:13px}
+.project-tabs{margin:16px 0 12px;overflow-x:auto}.project-tabs button{white-space:nowrap}.project-tabs b{margin-left:3px;color:#8390a0;font-weight:600}.project-tabs .active b{color:#1f56ad}
+.wk-reg-list{display:grid;gap:6px;max-height:50vh;overflow-y:auto}
+.wk-reg-item{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:start;gap:9px;padding:8px 10px;border:1px solid #dfe5ec;border-radius:9px}.wk-reg-item.off{background:#f8f9fb}
+.wk-reg-item textarea{width:100%;min-height:30px;resize:vertical;padding:4px 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:#1f2a39;font-size:14px;line-height:1.5;field-sizing:content}.wk-reg-item textarea:focus{border-color:#94b5ea;outline:0;background:#fff}
+.wk-toolbar .wk-select{flex:none}
+@media(max-width:767px){.wk-toolbar{flex-wrap:wrap}.wk-toolbar .todo-search{flex:1 1 100%;max-width:none}}

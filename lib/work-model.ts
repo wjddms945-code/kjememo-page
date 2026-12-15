@@ -24,6 +24,7 @@ export type TaskMeta = {
   events?: TaskEvent[];
   needsReview?: boolean;
   sourceMemoIds?: string[];
+  starred?: boolean;
 };
 
 export type TodoItem = { id: string; text: string; completed: boolean } & TaskMeta;
@@ -94,6 +95,8 @@ export const memoState = (memo: Memo, now = Date.now()): MemoOrganize | 'legacy'
   if (memo.organize === 'analyzing' && (!memo.analysisStartedAt || now - Date.parse(memo.analysisStartedAt) > ANALYZING_STALE_MS)) return 'failed';
   return memo.organize;
 };
+/** 화면에 보이는 메모 정리 상태. 분석 중·실패 같은 내부 상태도 모두 ‘미정리’로 본다. 기존(필드 없는) 메모는 빈 문자열. */
+export const memoLabel = (memo: Memo, now = Date.now()) => { const s = memoState(memo, now); return s === 'done' ? (memo.reference ? '참고용' : '등록완료') : s === 'legacy' ? '' : '미정리'; };
 export const isInboxMemo = (memo: Memo, now = Date.now()) => { const s = memoState(memo, now); return s === 'unorganized' || s === 'analyzing' || s === 'pending' || s === 'failed'; };
 export const MEMO_STATE_LABEL: Record<MemoOrganize | 'legacy', string> = { unorganized: '미정리', analyzing: '분석중', pending: '등록대기', done: '정리완료', failed: '분석실패', legacy: '기존 메모' };
 export const hashText = (text: string) => { let h = 5381; for (let i = 0; i < text.length; i += 1) h = ((h << 5) + h + text.charCodeAt(i)) | 0; return `${text.length}:${(h >>> 0).toString(36)}`; };
@@ -211,12 +214,14 @@ const urgencyDate = (v: TaskView) => [v.dueDate, v.nextCheckDate].filter((d): d 
 export const byPriority = (today: string) => (a: TaskView, b: TaskView) => priorityRank(a, today) - priorityRank(b, today) || urgencyDate(a).localeCompare(urgencyDate(b)) || a.createdAt.localeCompare(b.createdAt);
 export const doneToday = (v: TaskView, today: string) => v.completed && !!v.completedAt && dateKey(v.completedAt) === today;
 
-export type TaskFilter = 'all' | 'attention' | 'overdue' | 'checkToday' | 'waiting' | 'review' | 'doneToday';
-export const FILTER_LABEL: Record<TaskFilter, string> = { all: '전체 미완료', attention: '확인 필요', overdue: '확인일 경과', checkToday: '오늘 확인', waiting: '회신대기', review: '검수필요', doneToday: '오늘 완료' };
+export type TaskFilter = 'all' | 'starred' | 'done' | 'attention' | 'overdue' | 'checkToday' | 'waiting' | 'review' | 'doneToday';
+export const FILTER_LABEL: Record<TaskFilter, string> = { starred: '중요', done: '완료', all: '전체 미완료', attention: '확인 필요', overdue: '확인일 경과', checkToday: '오늘 확인', waiting: '회신대기', review: '검수필요', doneToday: '오늘 완료' };
 export function filterViews(views: TaskView[], filter: TaskFilter, today: string) {
   const open = views.filter((v) => !v.completed);
   switch (filter) {
     case 'all': return open;
+    case 'starred': return open.filter((v) => v.starred);
+    case 'done': return views.filter((v) => v.completed);
     case 'attention': return open.filter((v) => priorityRank(v, today) <= 2);
     case 'overdue': return open.filter((v) => isOverdue(v, today));
     case 'checkToday': return open.filter((v) => isCheckToday(v, today));
@@ -347,7 +352,7 @@ export function registerRows(data: AppData, memoId: string | null, rows: ReviewR
     next = { ...next, tasks: [...next.tasks, task] };
     taskIds.push(task.id); created += 1;
   });
-  if (memoId) next = { ...next, memos: next.memos.map((m) => (m.id === memoId ? { ...m, organize: 'done' as const, organizedAt: nowIso, analysisError: undefined, taskIds: [...(m.taskIds ?? []), ...taskIds], updatedAt: nowIso } : m)) };
+  if (memoId) next = { ...next, memos: next.memos.map((m) => (m.id === memoId ? { ...m, organize: 'done' as const, reference: undefined, organizedAt: nowIso, analysisError: undefined, taskIds: [...(m.taskIds ?? []), ...taskIds], updatedAt: nowIso } : m)) };
   return { data: next, created, updated };
 }
 
