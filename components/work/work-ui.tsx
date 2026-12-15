@@ -108,7 +108,9 @@ export function QuickMemo({ api, scope }: { api: WorkApi; scope: 'full' | 'mini'
 
 /* ───────── 미정리 메모 ───────── */
 export function MemoCard({ memo, api, compact }: { memo: Memo; api: WorkApi; compact?: boolean }) {
-  const state = memoState(memo);
+  // 분석 실패도 화면에서는 ‘미정리’로 보여준다 (원본은 그대로 남아 있고 언제든 다시 정리할 수 있다).
+  const rawState = memoState(memo);
+  const state = rawState === 'failed' ? 'unorganized' : rawState;
   const [open, setOpen] = useState(false);
   const long = memo.content.length > 120 || memo.content.split('\n').length > 3;
   const when = new Date(memo.createdAt);
@@ -120,11 +122,10 @@ export function MemoCard({ memo, api, compact }: { memo: Memo; api: WorkApi; com
     </div>
     <div className={`wk-memo-text ${long && !open ? 'clamp' : ''}`}>{memo.content}</div>
     {long && <button className="wk-more" onClick={() => setOpen(!open)}>{open ? '접기' : '원문 전체 보기'}</button>}
-    {state === 'failed' && memo.analysisError && <div className="wk-memo-error">{memo.analysisError}</div>}
-    <div className="wk-memo-actions">
+        <div className="wk-memo-actions">
       {state === 'pending' ? <button className="wk-primary sm" onClick={() => api.openReview(memo.id)}>결과 확인</button>
         : state === 'analyzing' ? <button className="wk-secondary sm" disabled>분석 중…</button>
-          : <button className="wk-primary sm" onClick={() => api.analyzeMemo(memo.id)}><Sparkles size={13} /> {state === 'failed' ? '다시 시도' : 'AI 업무 정리'}</button>}
+          : <button className="wk-primary sm" onClick={() => api.analyzeMemo(memo.id)}><Sparkles size={13} /> AI 업무 정리</button>}
       {state !== 'analyzing' && <button className="wk-secondary sm" onClick={() => api.openReview(memo.id, true)}>직접 등록</button>}
       <button className="wk-ghost sm" onClick={() => api.markReference(memo.id)}>참고용 정리완료</button>
       {!compact && <button className="wk-ghost sm" onClick={() => api.editMemo(memo)}>수정·삭제</button>}
@@ -134,18 +135,18 @@ export function MemoCard({ memo, api, compact }: { memo: Memo; api: WorkApi; com
 
 export function MemoInboxView({ api }: { api: WorkApi }) {
   const [tab, setTab] = useState<'new' | 'legacy'>('new');
-  const [filter, setFilter] = useState<'all' | 'unorganized' | 'pending' | 'failed'>('all');
+  const [filter, setFilter] = useState<'all' | 'unorganized' | 'pending'>('all');
   const [legacyLimit, setLegacyLimit] = useState(20);
   const sorted = (list: Memo[]) => [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const inbox = sorted(api.data.memos.filter((m) => isInboxMemo(m)));
   const legacy = sorted(api.data.memos.filter((m) => memoState(m) === 'legacy'));
-  const shown = inbox.filter((m) => { const s = memoState(m); return filter === 'all' || s === filter || (filter === 'unorganized' && s === 'analyzing'); });
+  const shown = inbox.filter((m) => { const s = memoState(m); return filter === 'all' || s === filter || (filter === 'unorganized' && (s === 'analyzing' || s === 'failed')); });
   const count = (s: string) => inbox.filter((m) => memoState(m) === s).length;
   return <section className="wk-view">
     <header className="page-heading"><div><span className="eyebrow">업무메모</span><h1>미정리 메모</h1><p>메모만 저장하고 아직 업무 목록으로 정리하지 않은 메모예요. 날짜가 지나도 사라지지 않아요.</p></div><strong className="total-count">총 {inbox.length}건</strong></header>
     <div className="wk-tabs"><button className={tab === 'new' ? 'active' : ''} onClick={() => setTab('new')}>미정리 {inbox.length}</button><button className={tab === 'legacy' ? 'active' : ''} onClick={() => setTab('legacy')}>기존 메모 {legacy.length}</button></div>
     {tab === 'new' ? <>
-      <div className="wk-chips">{([['all', '전체', inbox.length], ['unorganized', '미정리', count('unorganized') + count('analyzing')], ['pending', '등록대기', count('pending')], ['failed', '분석실패', count('failed')]] as const).map(([k, label, n]) => <button key={k} className={filter === k ? 'active' : ''} onClick={() => setFilter(k)}>{label} <b>{n}</b></button>)}</div>
+      <div className="wk-chips">{([['all', '전체', inbox.length], ['unorganized', '미정리', count('unorganized') + count('analyzing') + count('failed')], ['pending', '등록대기', count('pending')]] as const).map(([k, label, n]) => <button key={k} className={filter === k ? 'active' : ''} onClick={() => setFilter(k)}>{label} <b>{n}</b></button>)}</div>
       {shown.length ? <div className="wk-memo-list">{shown.map((m) => <MemoCard key={m.id} memo={m} api={api} />)}</div> : <div className="wk-empty"><CheckCircle2 size={16} /> 모든 메모가 정리되었어요.</div>}
     </> : <>
       <p className="wk-hint"><Info size={14} /> 이 기능 추가 전에 작성한 메모예요. 자동으로 분석하지 않으며, 업무로 추출할 메모만 직접 골라 정리하세요.</p>
