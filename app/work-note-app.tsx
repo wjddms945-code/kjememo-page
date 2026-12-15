@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Clipboard, Cloud, CloudOff, Copy, FileText, FolderOpen, Home as HomeIcon, Inbox, ListChecks, LogOut, MoreHorizontal, PictureInPicture2, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Clipboard, Cloud, CloudOff, Copy, FolderOpen, Home as HomeIcon, Inbox, ListChecks, LogOut, MoreHorizontal, PictureInPicture2, Plus, RefreshCw, Sparkles } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -12,9 +12,8 @@ import {
   activeProjects, firstActiveId, isClosed, orderProjects, pickNewColor, projectColor, PROJECT_COLORS, applyOrder, buildViews, byPriority, memoLabel, removeTaskByKey, toggleStarOrder, checkPatch, computeStats, dateKey, mergeAppData, normalizeData, patchTask, registerRows, statusPatch, completePatch, todayKey, uid, validAppData,
   type AppData, type DailySummary, type Memo, type Project, type TaskFilter, type TaskPatch, type TaskView, type TodoItem,
 } from '@/lib/work-model';
-import { ProjectGrip, useProjectReorder } from '@/components/work/project-order';
 import { ProjectManageView } from '@/components/work/project-manage';
-import { HomeView, MemoCard, MemoInboxView, MiniHelpDialog, MiniView, ReportView, ReviewDialog, TaskDetailDialog, TaskList, TodosView, type WorkApi } from '@/components/work/work-ui';
+import { HomeView, QuickMemo, MemoCard, MemoInboxView, MiniHelpDialog, MiniView, ReportView, ReviewDialog, TaskDetailDialog, TaskList, TodosView, type WorkApi } from '@/components/work/work-ui';
 
 type AppView = 'home' | 'todos' | 'project' | 'memos' | 'report' | 'projects';
 type AppMode = 'full' | 'mini';
@@ -104,13 +103,11 @@ const adoptRemote = (local: AppData | null, remote: Parameters<typeof normalizeD
 const makeMemo = (content: string, projectId: string): Memo => { const now = new Date().toISOString(); return { id: uid(), projectId, content, createdAt: now, updatedAt: now, organize: 'unorganized' }; };
 const appUrl = (mini: boolean) => `${window.location.origin}${window.location.pathname}${mini ? '?mode=mini' : ''}`;
 
-const EMPTY_PROJECTS: Project[] = [];
 export default function Home() {
   const [data, setData] = useState<AppData | null>(null);
   const [mode, setMode] = useState<AppMode>('full');
   const [appView, setAppView] = useState<AppView>('home');
   const [selectedProjectId, setSelectedProjectId] = useState('project-1');
-  const [draft, setDraft] = useState('');
   const [openDates, setOpenDates] = useState<Set<string>>(new Set(['2026-09-03']));
   const [openSummaries, setOpenSummaries] = useState<Set<string>>(new Set(['2026-09-03']));
   const [expandedMemos, setExpandedMemos] = useState<Set<string>>(new Set());
@@ -139,7 +136,6 @@ export default function Home() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [resendSeconds, setResendSeconds] = useState(0);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   const selectedProjectRef = useRef(selectedProjectId);
   const dataRef = useRef<AppData | null>(null);
   const sessionRef = useRef<Session | null>(null);
@@ -437,14 +433,12 @@ export default function Home() {
   const projectDone = useMemo(() => views.filter((item) => item.completed && item.projectId === selectedProjectId).sort((x, y) => (y.completedAt ?? '').localeCompare(x.completedAt ?? '')), [selectedProjectId, views]);
   const projectRef = useMemo(() => (data?.memos ?? []).filter((memo) => memo.projectId === selectedProjectId && memoLabel(memo) === '참고용').sort((x, y) => y.createdAt.localeCompare(x.createdAt)), [data, selectedProjectId]);
   const unresolved = useMemo(() => views.filter((item) => !item.completed && item.projectId === selectedProjectId).sort(byPriority(today)), [selectedProjectId, today, views]);
-  const reorder = useProjectReorder(activeProjects(data?.projects ?? EMPTY_PROJECTS), (ids) => commit((current) => ({ ...current, projects: orderProjects(current.projects, ids) })));
   if (!data) return <main className="loading">업무 노트를 여는 중…</main>;
 
   const updateData = commit;
   const flash = (message: string) => setToast(message);
   const patchMemo = (memoId: string, patch: Partial<Memo>) => commit((current) => ({ ...current, memos: current.memos.map((memo) => memo.id === memoId ? { ...memo, ...patch, updatedAt: new Date().toISOString() } : memo) }));
   const addMemo = (content: string, projectId: string) => { const memo = makeMemo(content, projectId); return commit((current) => ({ ...current, memos: [...current.memos, memo] })) ? memo : null; };
-  const saveMemo = () => { if (!draft.trim()) return; const memo = addMemo(draft, selectedProjectId); if (!memo) return; setDraft(''); setOpenDates((current) => new Set(current).add(dateKey(memo.createdAt))); requestAnimationFrame(() => inputRef.current?.focus()); flash('메모가 저장되었습니다.'); };
   const openProjectDialog = (item?: Project) => { setEditingProjectId(item?.id ?? null); setProjectName(item?.name ?? ''); setProjectColorDraft(item ? projectColor(item) : pickNewColor(dataRef.current?.projects ?? [])); setDialog('project'); };
   const saveProject = () => { const name = projectName.trim(); if (!name) return; if (editingProjectId) updateData((current) => ({ ...current, projects: current.projects.map((item) => item.id === editingProjectId ? { ...item, name, color: projectColorDraft } : item) })); else { const id = uid(); updateData((current) => ({ ...current, projects: [...current.projects, { id, name, createdAt: new Date().toISOString(), color: projectColorDraft, order: current.projects.reduce((m, p, i) => Math.max(m, (p.order ?? i) + 1), 0) }] })); setSelectedProjectId(id); setAppView('project'); } setDialog(null); };
   const openMemoDialog = (memo: Memo) => { setEditingMemoId(memo.id); setMemoText(memo.content); setMemoProjectId(memo.projectId); setDialog('memo'); };
@@ -614,13 +608,12 @@ ${rawCopy(date, memos)}`;
         <button className={appView === 'home' ? 'active' : ''} onClick={() => setAppView('home')}><HomeIcon size={17} /><span>홈</span></button>
         <button className={appView === 'todos' && todoProjectFilter === null ? 'active' : ''} onClick={() => openTodosView()}><ListChecks size={17} /><span>미완료 업무</span><b>{stats.open}</b></button>
         <button className={appView === 'memos' ? 'active' : ''} onClick={api.goMemos}><Inbox size={17} /><span>미정리 메모</span><b>{stats.unorganized}</b></button>
-        <button className={appView === 'report' ? 'active' : ''} onClick={() => setAppView('report')}><FileText size={17} /><span>업무보고</span></button>
         <div className="wk-nav-mini"><button onClick={openMini}><PictureInPicture2 size={17} /><span>미니모드</span></button><button aria-label="미니모드 안내" onClick={() => setMiniHelpOpen(true)}>?</button></div>
       </nav>
-      <div className="sidebar-section-title proj-title"><span>프로젝트</span>{reorder.editing ? <button className="proj-order-btn on" onClick={reorder.done}>완료</button> : data.projects.length > 1 && <button className="proj-order-btn" onClick={reorder.start}>순서 변경</button>}</div>
-      <nav className="project-list" aria-label="프로젝트 목록">{reorder.ordered.map((item) => { const count = projectTodoCounts.get(item.id) ?? 0; return <div key={item.id} data-proj-id={item.id} style={{ '--pc': projectColor(item) } as React.CSSProperties} className={`project-row ${reorder.editing ? 'reordering' : ''} ${reorder.dragId === item.id ? 'dragging' : ''} ${appView === 'project' && item.id === selectedProjectId ? 'selected' : ''}`}>
-        {reorder.editing && <ProjectGrip handle={reorder.handle(item.id)} label={item.name} />}<button className="project-select" disabled={reorder.editing} onClick={() => openProjectView(item.id)}><i className="proj-dot" /><span>{item.name}</span><small>{count || ''}</small></button>
-        {reorder.editing && <span className="project-more-ph" />}{!reorder.editing && <DropdownMenu><DropdownMenuTrigger className="icon-button project-more" aria-label={`${item.name} 메뉴`}><MoreHorizontal size={16} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => openProjectDialog(item)}>수정</DropdownMenuItem>{isClosed(item) ? <DropdownMenuItem onClick={() => resumeProject(item.id)}>재개</DropdownMenuItem> : <DropdownMenuItem onClick={() => askCloseProject(item)}>종료</DropdownMenuItem>}<DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget({ type: 'project', id: item.id, label: item.name })}>프로젝트 삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
+      <div className="sidebar-section-title">프로젝트</div>
+      <nav className="project-list" aria-label="프로젝트 목록">{activeProjects(data.projects).map((item) => { const count = projectTodoCounts.get(item.id) ?? 0; return <div key={item.id} style={{ '--pc': projectColor(item) } as React.CSSProperties} className={`project-row ${appView === 'project' && item.id === selectedProjectId ? 'selected' : ''}`}>
+        <button className="project-select" onClick={() => openProjectView(item.id)}><i className="proj-dot" /><span>{item.name}</span><small>{count || ''}</small></button>
+        <DropdownMenu><DropdownMenuTrigger className="icon-button project-more" aria-label={`${item.name} 메뉴`}><MoreHorizontal size={16} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => openProjectDialog(item)}>수정</DropdownMenuItem>{isClosed(item) ? <DropdownMenuItem onClick={() => resumeProject(item.id)}>재개</DropdownMenuItem> : <DropdownMenuItem onClick={() => askCloseProject(item)}>종료</DropdownMenuItem>}<DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget({ type: 'project', id: item.id, label: item.name })}>프로젝트 삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
       </div>; })}{hasUnassigned && <div className={`project-row ${appView === 'project' && selectedProjectId === '' ? 'selected' : ''}`}><button className="project-select" onClick={() => openProjectView('')}><span>미분류</span><small>{projectTodoCounts.get('') || ''}</small></button></div>}</nav>
       <button className={`proj-manage-link ${appView === 'projects' ? 'active' : ''}`} onClick={() => setAppView('projects')}>프로젝트 관리{data.projects.some((p) => isClosed(p)) ? ` · 종료 ${data.projects.filter((p) => isClosed(p)).length}` : ''}</button>
       <button className={`sync-button ${session ? syncStatus : 'local'}`} onClick={() => setSyncDialogOpen(true)}>{syncStatus === 'syncing' || syncStatus === 'connecting' ? <RefreshCw size={15} className="spin" /> : syncStatus === 'offline' || syncStatus === 'error' || !isSupabaseConfigured ? <CloudOff size={15} /> : <Cloud size={15} />}<span>{syncLabel}</span></button>
@@ -628,17 +621,17 @@ ${rawCopy(date, memos)}`;
 
     <section className="workspace">
       <header className="mobile-header"><button className="mobile-project-button" onClick={() => setProjectPickerOpen(!projectPickerOpen)}>{mobileTitle} <ChevronDown size={16} /></button><div className="mobile-header-actions"><button className={`mobile-sync ${session ? syncStatus : 'local'}`} onClick={() => setSyncDialogOpen(true)} aria-label={syncLabel}>{syncStatus === 'syncing' || syncStatus === 'connecting' ? <RefreshCw size={18} className="spin" /> : syncStatus === 'offline' || syncStatus === 'error' || !isSupabaseConfigured ? <CloudOff size={18} /> : <Cloud size={18} />}</button><button className="mobile-add" onClick={() => openProjectDialog()} aria-label="새 프로젝트"><Plus size={19} /></button>{appView === 'project' && project?.id && <DropdownMenu><DropdownMenuTrigger className="mobile-more" aria-label="현재 프로젝트 메뉴"><MoreHorizontal size={19} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => openProjectDialog(project)}>수정</DropdownMenuItem>{isClosed(project) ? <DropdownMenuItem onClick={() => resumeProject(project.id)}>재개</DropdownMenuItem> : <DropdownMenuItem onClick={() => askCloseProject(project)}>종료</DropdownMenuItem>}<DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget({ type: 'project', id: project.id, label: project.name })}>프로젝트 삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</div>
-        {projectPickerOpen && <div className="mobile-project-menu"><button className={appView === 'home' ? 'active' : ''} onClick={() => { setAppView('home'); setProjectPickerOpen(false); }}><span className="mobile-menu-label"><HomeIcon size={16} /> 홈</span></button><button className={appView === 'todos' && !todoProjectFilter ? 'active' : ''} onClick={() => openTodosView()}><span className="mobile-menu-label"><ListChecks size={16} /> 미완료 업무</span><span>{stats.open || ''}</span></button><button className={appView === 'memos' ? 'active' : ''} onClick={api.goMemos}><span className="mobile-menu-label"><Inbox size={16} /> 미정리 메모</span><span>{stats.unorganized || ''}</span></button><button className={appView === 'report' ? 'active' : ''} onClick={() => { setAppView('report'); setProjectPickerOpen(false); }}><span className="mobile-menu-label"><FileText size={16} /> 업무보고</span></button><div className="mobile-menu-divider proj-title"><span>프로젝트</span>{reorder.editing ? <button className="proj-order-btn on" onClick={reorder.done}>완료</button> : data.projects.length > 1 && <button className="proj-order-btn" onClick={reorder.start}>순서 변경</button>}</div>{reorder.ordered.map((item) => <div key={item.id} data-proj-id={item.id} style={{ '--pc': projectColor(item) } as React.CSSProperties} className={`mobile-proj-item ${reorder.dragId === item.id ? 'dragging' : ''}`}>{reorder.editing && <ProjectGrip handle={reorder.handle(item.id)} label={item.name} />}<button className={appView === 'project' && item.id === selectedProjectId ? 'active' : ''} disabled={reorder.editing} onClick={() => openProjectView(item.id)}><span className="mobile-menu-label"><i className="proj-dot" />{item.name}</span><span>{projectTodoCounts.get(item.id) || ''}</span></button></div>)}{hasUnassigned && <button className={appView === 'project' && selectedProjectId === '' ? 'active' : ''} onClick={() => openProjectView('')}>미분류<span>{projectTodoCounts.get('') || ''}</span></button>}</div>}
+        {projectPickerOpen && <div className="mobile-project-menu">{activeProjects(data.projects).map((item) => <button key={item.id} style={{ '--pc': projectColor(item) } as React.CSSProperties} className={appView === 'project' && item.id === selectedProjectId ? 'active' : ''} onClick={() => openProjectView(item.id)}><span className="mobile-menu-label"><i className="proj-dot" />{item.name}</span><span>{projectTodoCounts.get(item.id) || ''}</span></button>)}{hasUnassigned && <button className={appView === 'project' && selectedProjectId === '' ? 'active' : ''} onClick={() => openProjectView('')}>미분류<span>{projectTodoCounts.get('') || ''}</span></button>}</div>}
       </header>
       <div className="content">
         {appView === 'home' && <HomeView api={api} />}
         {appView === 'todos' && <TodosView api={api} projectId={todoProjectFilter} onProject={setTodoProjectFilter} />}
         {appView === 'memos' && <MemoInboxView api={api} />}
-        {appView === 'projects' && <ProjectManageView projects={data.projects} counts={projectTodoCounts} onOpen={(id) => openProjectView(id)} onClose={askCloseProject} onResume={(p) => resumeProject(p.id)} />}
+        {appView === 'projects' && <ProjectManageView projects={data.projects} counts={projectTodoCounts} onOpen={(id) => openProjectView(id)} onResume={(p) => resumeProject(p.id)} onReorder={(ids) => commit((current) => ({ ...current, projects: orderProjects(current.projects, ids) }))} />}
         {appView === 'report' && <ReportView api={api} />}
         {appView === 'project' && <><div className="desktop-title"><h1>{project?.name ?? '프로젝트를 만들어주세요'}</h1><p>떠오르는 내용을 그대로 남겨두세요.</p></div>
           {project && isClosed(project) && <div className="proj-closed-note"><span>종료된 프로젝트예요. 기록은 그대로 볼 수 있어요.</span><button className="proj-text-btn" onClick={() => resumeProject(project.id)}>재개</button></div>}
-          {project && !isClosed(project) && projectTab === 'memos' && <div className="quick-entry"><textarea ref={inputRef} value={draft} rows={3} placeholder="메모하거나 대화를 그대로 붙여넣으세요" onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); saveMemo(); } }} aria-label="빠른 업무 기록" /><div className="entry-footer"><span>Enter로 기록 · Shift + Enter로 줄바꿈</span><button onClick={saveMemo} disabled={!draft.trim()}>기록</button></div></div>}
+          {project && !isClosed(project) && projectTab === 'memos' && <QuickMemo key={project.id} api={api} scope="full" fixedProjectId={project.id} />}
 
           {project && <div className="wk-tabs project-tabs">{([['memos', '업무메모', projectMemos.length], ['open', '미완료 업무', unresolved.length], ['done', '완료 업무', projectDone.length], ['ref', '참고용 메모', projectRef.length]] as const).map(([key, label, count]) => <button key={key} className={projectTab === key ? 'active' : ''} onClick={() => setProjectTab(key)}>{label} <b>{count}</b></button>)}</div>}
           {projectTab === 'open' && <TaskList items={unresolved} api={api} empty="남은 업무가 없어요." showProject={false} />}

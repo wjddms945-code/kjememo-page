@@ -219,3 +219,32 @@
 .proj-manage-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.proj-manage-open small{color:#7a8798;font-size:13px}.proj-manage-open svg{color:#a3adba;flex:none}
 .proj-closed-note{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px;padding:8px 12px;border-radius:9px;background:#f3f5f8;color:#5b6a7e;font-size:13px}
 .close-warn{display:block;margin-top:10px;color:#b45309}
+
+/* ── 최종 UI 간소화 ── */
+.wk-quick-top{padding:10px 10px 0}.wk-quick-top select{width:100%;max-width:none!important;height:40px!important;font-size:15px!important;padding:0 10px!important;border-radius:8px!important}
+.wk-quick-actions{padding:0 10px 10px}.wk-quick-actions button{flex:1;height:42px;font-size:15px}
+.wk-quick:not(.mini) textarea{min-height:150px}
+@media(max-width:767px){.wk-quick:not(.mini) textarea{min-height:150px}}
+.wk-quick.mini .wk-quick-top select{height:34px!important;font-size:13.5px!important}.wk-quick.mini .wk-quick-actions button{height:36px;font-size:14px}
+.wk-inbox-alert{display:inline-flex;align-items:center;gap:3px;margin-top:8px;padding:5px 10px;border:0;border-radius:14px;background:#fff4e2;color:#925200;font-size:13px;cursor:pointer}.wk-inbox-alert b{font-weight:700}
+.wk-home .wk-section{margin-top:18px}
+.wk-seg{display:inline-flex;padding:2px;border-radius:8px;background:#eef1f5}.wk-seg button{height:28px;padding:0 14px;border:0;border-radius:6px;background:transparent;color:#5f6d80;font-size:13px;font-weight:600;cursor:pointer}.wk-seg button.on{background:#2563eb;color:#fff}
+.wk-daylog .wk-section-head{margin-bottom:8px}.wk-daylog .wk-section-head h2{font-size:16px}
+.wk-day-controls{justify-content:space-between}.wk-day-controls input{max-width:none;text-align:center;height:36px;font-size:15px}
+.wk-week-label{flex:1;display:flex;flex-direction:column;align-items:center;font-size:15px;font-weight:600;line-height:1.25}.wk-week-label small{color:#7a8798;font-size:12px;font-weight:400}
+.wk-copy-all{width:100%;height:42px;margin-top:8px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #cfdaea;border-radius:8px;background:#fff;color:#164eaa;font-size:15px;font-weight:600;cursor:pointer}.wk-copy-all:hover:not(:disabled){background:#f2f6ff}.wk-copy-all:disabled{opacity:.45;cursor:default}
+.wk-summary{display:flex;align-items:center;gap:4px;margin:0 0 8px;font-size:13px;white-space:nowrap}
+.wk-summary button{height:30px;padding:0 9px;border:0;border-radius:15px;background:transparent;color:#5f6d80;font-size:13px;cursor:pointer}.wk-summary button b{margin-left:3px;font-size:15px;color:#1f2a39}
+.wk-summary button.pri b{color:#c27a00}.wk-summary button.on{background:#eaf2ff;color:#164eaa;font-weight:600}.wk-summary button.pri.on{background:#fff2cf;color:#8a5a00}
+.wk-mini-count{margin:8px 2px 2px;font-size:13px;color:#5f6d80}.wk-mini-count b{color:#1f2a39}
+.wk-basic-row{display:flex;align-items:center;justify-content:space-between;gap:10px}.wk-inline-check{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;font-size:15px}
+.wk-star-toggle{height:32px;display:inline-flex;align-items:center;gap:5px;padding:0 11px;border:1px solid #e3dcc6;border-radius:16px;background:#fff;color:#7a6a3a;font-size:13px;cursor:pointer}.wk-star-toggle.on{background:#fff2cf;border-color:#e6c36a;color:#8a5a00}.wk-star-toggle.on svg{fill:#e6a100;color:#e6a100}
+.wk-more{margin-top:6px}.wk-more>summary{cursor:pointer;color:#5f6d80;font-size:13px;padding:6px 0}.wk-more-body{margin-top:6px}
+/* 프로젝트 관리(순서 변경) */
+.proj-manage-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}.proj-manage-top .project-tabs{flex:1;margin:0}
+.proj-manage-top .proj-order-btn{height:26px;padding:0 6px}
+.proj-manage-row .proj-grip{width:34px;height:46px}
+.proj-manage-row.dragging{background:#eef4ff;box-shadow:0 3px 10px rgba(30,60,120,.18);border-radius:8px}
+.proj-manage-open:disabled{opacity:1;cursor:default}.proj-manage-open{min-height:46px}.proj-manage-open small{min-width:18px;text-align:right}
+.proj-order-btn,.mobile-project-menu .proj-order-btn,.proj-manage-top .proj-order-btn{min-width:62px}
+.proj-order-btn:hover,.proj-order-btn.on:hover{background:transparent}.proj-manage-top{align-items:center}

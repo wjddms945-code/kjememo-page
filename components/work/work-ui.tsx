@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import {
-  projectColorOf, isClosed, activeProjects, selectableProjects, addDays, buildDayLog, buildReport, lineCoveredBy, memoLabel, moveInZones, splitZones, uid, byPriority, computeStats, daysBetween, emptyRow, filterViews, flagsOf, formatDaily, formatWeekly, isInboxMemo,
+  projectColorOf, selectableProjects, addDays, buildLog, type LogKind, buildReport, lineCoveredBy, memoLabel, moveInZones, splitZones, uid, computeStats, daysBetween, emptyRow, flagsOf, formatDaily, formatWeekly,
   shortDate, STATUSES, dateKey, type AppData, type Memo, type OrderEntry, type ReviewRow, type TaskFilter, type TaskPatch, type TaskStatus, type TaskView,
 } from '@/lib/work-model';
 
@@ -86,10 +86,10 @@ export function TaskList({ items, api, empty, limit, showProject = true }: { ite
 }
 
 /* ───────── 빠른 업무메모 ───────── */
-export function QuickMemo({ api, scope }: { api: WorkApi; scope: 'full' | 'mini' }) {
-  const draftKey = `quick-work-notes:draft:v1:${scope}`;
+export function QuickMemo({ api, scope, fixedProjectId }: { api: WorkApi; scope: 'full' | 'mini'; fixedProjectId?: string }) {
+  const draftKey = `quick-work-notes:draft:v1:${scope}${fixedProjectId ? `:${fixedProjectId}` : ''}`;
   const [text, setText] = useState(() => { try { return localStorage.getItem(draftKey) ?? ''; } catch { return ''; } });
-  const [projectId, setProjectId] = useState('');
+  const [projectId, setProjectId] = useState(fixedProjectId ?? '');
   const ref = useRef<HTMLTextAreaElement>(null);
   const change = (value: string) => { setText(value); try { if (value) localStorage.setItem(draftKey, value); else localStorage.removeItem(draftKey); } catch { /* ignore */ } };
   const save = () => {
@@ -100,14 +100,13 @@ export function QuickMemo({ api, scope }: { api: WorkApi; scope: 'full' | 'mini'
     <div className="wk-quick-top">
       <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="프로젝트 선택">
         <option value="">프로젝트 선택 (미선택 시 미분류)</option>
-        {activeProjects(api.data.projects).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        {selectableProjects(api.data.projects, projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
     </div>
-    <textarea ref={ref} value={text} rows={scope === 'mini' ? 3 : 4} placeholder="메모하거나 대화를 그대로 붙여넣으세요. 여러 업무를 한 번에 적어도 돼요." aria-label="업무메모 입력"
+    <textarea ref={ref} value={text} rows={scope === 'mini' ? 3 : 4} placeholder="업무 내용을 입력하세요. 여러 업무는 줄바꿈으로 나눠 적으세요." aria-label="업무메모 입력"
       onChange={(e) => change(e.target.value)}
       onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); save(); } }} />
     <div className="wk-quick-actions">
-      <span>Enter 저장 · Shift+Enter 줄바꿈</span>
       <button className="wk-primary" onClick={save} disabled={!text.trim()}>메모 저장</button>
     </div>
   </section>;
@@ -149,36 +148,35 @@ export function MemoInboxView({ api, initialFilter = 'unorganized' }: { api: Wor
 /* ───────── 홈 ───────── */
 
 function DayLogCopy({ api }: { api: WorkApi }) {
-  const [date, setDate] = useState(api.today);
-  const text = useMemo(() => buildDayLog(api.data, date, api.today), [api.data, date, api.today]);
-  const shift = (days: number) => setDate((d) => addDays(d, days));
-  return <section className="wk-section wk-daylog"><div className="wk-section-head"><h2>일자별 업무 기록</h2></div>
+  const [kind, setKind] = useState<LogKind>('day');
+  const [anchor, setAnchor] = useState(api.today);
+  const [open, setOpen] = useState(false);
+  const log = useMemo(() => buildLog(api.data, kind, anchor, api.today), [api.data, kind, anchor, api.today]);
+  const shift = (dir: number) => setAnchor((d) => addDays(d, dir * (kind === 'day' ? 1 : 7)));
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(log.text); api.flash('업무 기록이 복사되었습니다.'); }
+    catch { setOpen(true); api.flash('복사하지 못했어요. 아래 내용을 직접 복사해 주세요.'); }
+  };
+  const range = kind === 'day' ? anchor : `${log.from.replace(/-/g, '.')} ~ ${log.to.slice(5).replace('-', '.')}`;
+  return <section className="wk-section wk-daylog"><div className="wk-section-head"><h2>업무 기록</h2>
+    <div className="wk-seg" role="tablist"><button role="tab" aria-selected={kind === 'day'} className={kind === 'day' ? 'on' : ''} onClick={() => setKind('day')}>일간</button><button role="tab" aria-selected={kind === 'week'} className={kind === 'week' ? 'on' : ''} onClick={() => setKind('week')}>주간</button></div></div>
     <div className="wk-day-controls">
-      <button className="wk-icon" onClick={() => shift(-1)} aria-label="이전 날짜"><ChevronLeft size={18} /></button>
-      <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="조회 날짜" />
-      <button className="wk-icon" onClick={() => shift(1)} aria-label="다음 날짜"><ChevronRight size={18} /></button>
-      <button className="wk-primary sm" onClick={() => api.copy(text, `${date} 업무 기록을 복사했어요`)}><ClipboardCopy size={13} /> 전체 복사</button>
+      <button className="wk-icon" onClick={() => shift(-1)} aria-label={kind === 'day' ? '이전 날짜' : '이전 주'}><ChevronLeft size={18} /></button>
+      {kind === 'day' ? <input type="date" value={anchor} onChange={(e) => e.target.value && setAnchor(e.target.value)} aria-label="조회 날짜" /> : <span className="wk-week-label">{range}<small>월요일 ~ 금요일</small></span>}
+      <button className="wk-icon" onClick={() => shift(1)} aria-label={kind === 'day' ? '다음 날짜' : '다음 주'}><ChevronRight size={18} /></button>
     </div>
-    <details className="wk-day-preview"><summary>내용 보기</summary><pre>{text}</pre></details>
+    <button className="wk-copy-all" disabled={log.empty} onClick={copy}><ClipboardCopy size={15} /> {kind === 'day' ? '일일 업무 전체 복사' : '주간 업무 전체 복사'}</button>
+    <details className="wk-day-preview" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}><summary>내용 보기</summary><pre>{log.text}</pre></details>
   </section>;
 }
 
 export function HomeView({ api }: { api: WorkApi }) {
   const { views, data, today } = api;
   const stats = useMemo(() => computeStats(views, data.memos, today), [views, data.memos, today]);
-  const counts = new Map<string, number>(); views.forEach((v) => { if (!v.completed) counts.set(v.projectId, (counts.get(v.projectId) ?? 0) + 1); });
-  const projects = [...counts.entries()].filter(([id]) => !isClosed(data.projects.find((p) => p.id === id))).map(([id, count]) => ({ id, count, name: id === '' ? '미분류' : data.projects.find((p) => p.id === id)?.name ?? '삭제된 프로젝트' })).sort((a, b) => { const ia = data.projects.findIndex((p) => p.id === a.id); const ib = data.projects.findIndex((p) => p.id === b.id); return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib); });
-  const maxCount = Math.max(1, ...projects.map((p) => p.count));
   const recent = [...data.memos].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
   return <section className="wk-view wk-home">
     <QuickMemo api={api} scope="full" />
-    <div className="wk-kpis two">
-      <button className="wk-kpi" onClick={() => api.goTodos('all')}><span>미완료 업무</span><strong>{stats.open}</strong></button>
-      <button className={`wk-kpi ${stats.unorganized ? 'warn' : ''}`} onClick={api.goMemos}><span>미정리 메모</span><strong>{stats.unorganized}</strong></button>
-    </div>
-    <section className="wk-section"><div className="wk-section-head"><h2>프로젝트별 미완료</h2></div>
-      {projects.length ? <div className="project-workload">{projects.map((p) => <button key={p.id || 'none'} style={{ '--pc': projectColorOf(data.projects, p.id) } as React.CSSProperties} onClick={() => api.goProject(p.id, 'open')}><span className="workload-name">{p.name}</span><span className="workload-track"><i style={{ width: `${Math.max(10, (p.count / maxCount) * 100)}%` }} /></span><strong>{p.count}</strong><ChevronRight size={17} /></button>)}</div> : <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div>}
-    </section>
+    {stats.unorganized > 0 && <button className="wk-inbox-alert" onClick={api.goMemos}>미정리 메모 <b>{stats.unorganized}</b>건 <ChevronRight size={14} /></button>}
     <DayLogCopy api={api} />
     <section className="wk-section"><div className="wk-section-head"><h2>최근 업무메모</h2>{data.memos.length > 8 && <button onClick={api.goMemos}>전체보기 <ChevronRight size={14} /></button>}</div>
       {recent.length ? <div className="wk-memo-list">{recent.map((m) => <MemoCard key={m.id} memo={m} api={api} />)}</div> : <div className="wk-empty">아직 메모가 없어요. 위에 첫 메모를 남겨보세요.</div>}
@@ -190,6 +188,7 @@ export function HomeView({ api }: { api: WorkApi }) {
 type DragState = { key: string; target: { zone: 'P' | 'G'; before: string | null } | null };
 export function TodosView({ api, projectId, onProject }: { api: WorkApi; projectId: string | null; onProject: (id: string | null) => void }) {
   const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | 'P' | 'G'>('all');
   const [searchOpen, setSearchOpen] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -202,6 +201,8 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
   const q = search.trim().toLocaleLowerCase('ko-KR');
   const match = (v: TaskView) => (projectId === null || v.projectId === projectId) && (!q || v.title.toLocaleLowerCase('ko-KR').includes(q) || v.projectName.toLocaleLowerCase('ko-KR').includes(q));
   const vp = P.filter(match); const vg = G.filter(match);
+  const inProject = (v: TaskView) => projectId === null || v.projectId === projectId;
+  const cntP = P.filter(inProject).length; const cntG = G.filter(inProject).length;
   const total = P.length + G.length;
   const setDragState = (next: DragState | null) => { dragRef.current = next; setDrag(next); };
   const stopScroll = () => { if (scroller.current !== null) { window.clearInterval(scroller.current); scroller.current = null; } };
@@ -281,14 +282,15 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
   return <section className="wk-view global-todos-view compact-todos">
     <div className="wk-toolbar"><select className="wk-select" value={projectId ?? '__all'} onChange={(e) => onProject(e.target.value === '__all' ? null : e.target.value)} aria-label="프로젝트 선택"><option value="__all">전체 프로젝트</option>{selectableProjects(api.data.projects, projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="">미분류</option></select>
       <button className={`wk-search-btn ${searchOpen || search ? 'on' : ''}`} onClick={() => setSearchOpen((o) => !o)} aria-label="업무 검색" aria-expanded={searchOpen}><Search size={18} /></button></div>
+    <div className="wk-summary" role="tablist" aria-label="업무 현황"><button role="tab" aria-selected={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>전체 미완료 <b>{cntP + cntG}</b></button><button role="tab" aria-selected={filter === 'P'} className={`pri ${filter === 'P' ? 'on' : ''}`} onClick={() => setFilter('P')}>우선 처리 <b>{cntP}</b></button><button role="tab" aria-selected={filter === 'G'} className={filter === 'G' ? 'on' : ''} onClick={() => setFilter('G')}>일반 업무 <b>{cntG}</b></button></div>
     {searchOpen && <label className="todo-search wk-search-box"><Search size={16} /><input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="업무 검색" aria-label="업무 검색" /></label>}
     {total === 0 ? <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div> : <>
-      <section className={`wk-zone priority ${vp.length ? '' : 'empty'} ${drag?.target?.zone === 'P' ? 'over' : ''}`} data-zone="P" aria-label="우선 처리">
+      {filter !== 'G' && <section className={`wk-zone priority ${vp.length ? '' : 'empty'} ${drag?.target?.zone === 'P' ? 'over' : ''}`} data-zone="P" aria-label="우선 처리">
         {vp.length ? <><h2><Star size={13} /> 우선 처리 <b>{vp.length}</b></h2><div className="wk-list">{rows(vp, 'P')}</div></> : drag?.target?.zone === 'P' ? <div className="wk-drop-line" /> : null}
-      </section>
-      <section className="wk-zone plain" data-zone="G" aria-label="미완료 업무">
+      </section>}
+      {filter !== 'P' && <section className="wk-zone plain" data-zone="G" aria-label="미완료 업무">
         {vg.length ? <div className="wk-list">{rows(vg, 'G')}</div> : <div className="wk-zone-empty">{drag?.target?.zone === 'G' ? <div className="wk-drop-line" /> : null}{vp.length ? '' : '조건에 맞는 업무가 없어요.'}</div>}
-      </section></>}
+      </section>}</>}
   </section>;
 }
 
@@ -318,20 +320,14 @@ export function ReportView({ api }: { api: WorkApi }) {
 
 /* ───────── 미니모드 ───────── */
 export function MiniView({ api }: { api: WorkApi }) {
-  type MiniFilter = 'attention' | 'all' | 'memos' | 'waiting' | 'review' | 'doneToday';
-  const [filter, setFilter] = useState<MiniFilter>('attention');
-  const stats = computeStats(api.views, api.data.memos, api.today);
-  const inbox = api.data.memos.filter((m) => isInboxMemo(m)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const tabs: [MiniFilter, string, number][] = [['attention', '확인 필요', stats.attention], ['all', '전체 미완료', stats.open], ['memos', '미정리 메모', stats.unorganized], ['waiting', '회신대기', stats.waiting], ['review', '검수필요', stats.review], ['doneToday', '오늘 완료', stats.doneToday]];
-  const items = filter === 'memos' ? [] : filterViews(api.views, filter as TaskFilter, api.today).sort(byPriority(api.today));
+  const { P, G } = useMemo(() => splitZones(api.views), [api.views]);
+  const items = [...P, ...G];
   return <main className="wk-mini">
     <header className="wk-mini-head"><strong>업무노트</strong><span className="wk-mini-sync">{api.syncLabel}</span><button className="wk-ghost sm" onClick={api.openMiniHelp} aria-label="항상 위에 고정하는 방법"><Info size={14} /></button><button className="wk-ghost sm" onClick={api.openFull}><ExternalLink size={13} /> 전체 열기</button></header>
-    <div className="wk-mini-stats"><span>미완료 <b>{stats.open}</b></span><span className={stats.unorganized ? 'warn' : ''}>미정리 <b>{stats.unorganized}</b></span><span className={stats.attention ? 'danger' : ''}>확인 필요 <b>{stats.attention}</b></span></div>
     <QuickMemo api={api} scope="mini" />
-    <div className="wk-chips mini">{tabs.map(([k, label, n]) => <button key={k} className={filter === k ? 'active' : ''} onClick={() => setFilter(k)}>{label} <b>{n}</b></button>)}</div>
-    <div className="wk-mini-body">
-      {filter === 'memos' ? (inbox.length ? <div className="wk-memo-list">{inbox.map((m) => <MemoCard key={m.id} memo={m} api={api} compact />)}</div> : <div className="wk-empty"><CheckCircle2 size={16} /> 모든 메모가 정리되었어요.</div>)
-        : <TaskList items={items} api={api} empty={filter === 'doneToday' ? '오늘 완료한 업무가 아직 없어요.' : filter === 'attention' ? '지금 확인할 업무는 없어요.' : '남은 업무가 없어요.'} />}
+    <div className="wk-mini-count">미완료 업무 <b>{items.length}</b>{P.length > 0 && <span> · 우선 처리 <b>{P.length}</b></span>}</div>
+    <div className="wk-mini-body compact-todos">
+      {items.length ? <div className="wk-list">{items.map((v) => <TaskRow key={v.key} v={v} api={api} simple />)}</div> : <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div>}
     </div>
   </main>;
 }
@@ -424,6 +420,8 @@ export function TaskDetailDialog({ api, taskKey, onClose }: { api: WorkApi; task
     <div className="wk-form">
       <label className="full">업무명<input className="dialog-input" value={f.title} onChange={(e) => set('title', e.target.value)} /></label>
       {v.ref.kind === 'task' && <label>프로젝트<select value={f.projectId} onChange={(e) => set('projectId', e.target.value)}><option value="">미분류</option>{selectableProjects(api.data.projects, f.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+      <div className="full wk-basic-row"><div className="wk-inline-check"><Checkbox checked={v.completed} onCheckedChange={(c) => api.setCompleted(v.key, c === true)} aria-label="완료" /> 완료</div>{!v.completed && <button type="button" className={`wk-star-toggle ${v.starred ? 'on' : ''}`} aria-pressed={!!v.starred} onClick={() => api.toggleStar(v.key)}><Star size={16} /> 우선 처리</button>}</div>
+      <details className="full wk-more"><summary>세부 정보</summary><div className="wk-form wk-more-body">
       <label>상태<select value={f.status} onChange={(e) => set('status', e.target.value as TaskStatus)}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
       <label>담당자<input value={f.owner} onChange={(e) => set('owner', e.target.value)} /></label>
       <label>협업자<input value={f.collaborators} onChange={(e) => set('collaborators', e.target.value)} /></label>
@@ -431,13 +429,16 @@ export function TaskDetailDialog({ api, taskKey, onClose }: { api: WorkApi; task
       <label>마감일<input type="date" value={f.dueDate} onChange={(e) => set('dueDate', e.target.value)} /></label>
       <label>다음 확인일<input type="date" value={f.nextCheckDate} onChange={(e) => set('nextCheckDate', e.target.value)} /></label>
       <label className="full">후속 확인 내용<input value={f.followUp} onChange={(e) => set('followUp', e.target.value)} placeholder="예: 수정 배포 여부 확인" /></label>
+      </div></details>
     </div>
+    {sources.length > 0 && <div className="wk-sources"><strong>원본 메모</strong>{sources.map((m, i) => <pre key={m?.id ?? i}>{m ? m.content : '삭제된 메모예요.'}</pre>)}</div>}
+    <details className="wk-more"><summary>확인 처리 · 이력</summary>
     {!v.completed && <div className="wk-check-box"><strong>확인 처리 <small>(완료가 아니라 “확인했다”는 기록이에요)</small></strong>
       <div className="wk-check-line"><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="확인 내용 (예: 아직 개발 중이라고 답변받음)" aria-label="확인 내용" /><input type="date" value={nextCheck} onChange={(e) => setNextCheck(e.target.value)} aria-label="다음 확인일" /></div>
       <div className="wk-check-line"><span className="wk-quickdates"><button onClick={() => quick(1)}>내일</button><button onClick={() => quick(3)}>3일 후</button><button onClick={() => quick(7)}>다음 주</button></span><button className="wk-primary sm" onClick={() => { api.checkTask(v.key, note, nextCheck); set('nextCheckDate', nextCheck); setNote(''); setNextCheck(''); }}>확인 처리</button></div>
       {v.lastCheckedAt && <small>마지막 확인일 {v.lastCheckedAt}</small>}</div>}
-    {sources.length > 0 && <div className="wk-sources"><strong>원본 메모</strong>{sources.map((m, i) => <pre key={m?.id ?? i}>{m ? m.content : '삭제된 메모예요.'}</pre>)}</div>}
     {history.length > 0 && <div className="wk-history"><strong>이력</strong>{history.map((e, i) => <div key={i}><time>{at(e.at)}</time><span>{eventLabel(e)}</span></div>)}</div>}
+    </details>
     <DialogFooter>{v.editable && <button className="button-secondary danger" onClick={() => { api.deleteTask(v.key); onClose(); }}>삭제</button>}<button className="button-secondary" onClick={onClose}>닫기</button><button className="button-primary" onClick={save}>저장</button></DialogFooter>
   </DialogContent></Dialog>;
 }

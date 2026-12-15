@@ -81,14 +81,18 @@ export const UNASSIGNED = '';
 export const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
 /* ───────── 날짜 ───────── */
-const pad = (n: number) => String(n).padStart(2, '0');
+/** 날짜 기준은 항상 한국 시간(KST). 기기의 시간대 설정과 관계없이 같은 날짜로 계산한다. */
+const kstFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const kstParts = (date: Date) => { const o: Record<string, string> = {}; kstFmt.formatToParts(date).forEach((p) => { o[p.type] = p.value; }); return o; };
 export const dateKey = (value: string | Date) => {
   const date = typeof value === 'string' ? new Date(value) : value;
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  if (Number.isNaN(date.getTime())) return '';
+  const p = kstParts(date);
+  return `${p.year}-${p.month}-${p.day}`;
 };
 export const todayKey = () => dateKey(new Date());
-export const addDays = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return dateKey(d); };
-export const daysBetween = (from: string, to: string) => Math.round((new Date(`${to}T12:00:00`).getTime() - new Date(`${from}T12:00:00`).getTime()) / 86400000);
+export const addDays = (date: string, days: number) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+export const daysBetween = (from: string, to: string) => Math.round((new Date(`${to}T12:00:00Z`).getTime() - new Date(`${from}T12:00:00Z`).getTime()) / 86400000);
 export const isDateString = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 export const shortDate = (date: string) => { const [, month, day] = date.split('-'); return `${Number(month)}/${Number(day)}`; };
 
@@ -501,8 +505,10 @@ export function formatWeekly(entries: ReportEntry[], from: string, to: string) {
 }
 
 /* ───────── 일자별 업무 기록 (GPT 일일업무일지용 복사) ───────── */
-const weekdayKo = (date: string) => new Intl.DateTimeFormat('ko-KR', { weekday: 'short' }).format(new Date(`${date}T12:00:00`)).replace('요일', '');
-const hhmm = (iso: string) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+export const weekdayKo = (date: string) => ['일', '월', '화', '수', '목', '금', '토'][new Date(`${date}T12:00:00Z`).getUTCDay()];
+/** 해당 날짜가 속한 주의 월요일~금요일. */
+export const weekRange = (date: string) => { const monday = addDays(date, -((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7)); return { from: monday, to: addDays(monday, 4) }; };
+const dotDate = (d: string) => `${d.replace(/-/g, '.')}(${weekdayKo(d)})`;
 const flatText = (s: string) => s.toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
 /** 이 줄이 이미 업무로 등록된 줄인지(합쳐 등록한 경우 포함) 판단한다. */
 export const lineCoveredBy = (line: string, tasks: Task[]) => {
@@ -511,14 +517,19 @@ export const lineCoveredBy = (line: string, tasks: Task[]) => {
   return tasks.some((t) => (t.sourceLines ?? []).some((l) => flatText(l) === f) || flatText(t.title) === f || (f.length >= 4 && flatText(t.title).includes(f)));
 };
 
-export function buildDayLog(data: AppData, date: string, today: string): string {
+export type LogKind = 'day' | 'week';
+/** 일간(하루) 또는 주간(월~금) 업무 기록을 프로젝트별 한 덩어리 텍스트로 만든다. 원문은 줄이거나 요약하지 않는다. */
+export function buildLog(data: AppData, kind: LogKind, anchor: string, today: string): { text: string; empty: boolean; from: string; to: string } {
+  const { from, to } = kind === 'day' ? { from: anchor, to: anchor } : weekRange(anchor);
   const views = buildViews(data);
-  const endMs = new Date(`${date}T23:59:59`).getTime();
-  const onDate = (iso?: string) => !!iso && dateKey(iso) === date;
+  const endMs = new Date(`${to}T23:59:59+09:00`).getTime();
+  const inRange = (iso?: string) => { if (!iso) return false; const k = dateKey(iso); return k >= from && k <= to; };
+  const dayOf = (iso: string) => dateKey(iso);
   const upTo = (e: TaskEvent) => new Date(e.at).getTime() <= endMs;
-  const live = date >= today; // 오늘·미래 조회는 현재 상태가 곧 그 시점 상태
+  const live = to >= today; // 오늘·미래까지 포함하면 현재 상태가 곧 그 시점 상태
+  const md = (d: string) => shortDate(d);
 
-  const active = views.filter((v) => v.createdDate === date || onDate(v.completedAt) || v.lastCheckedAt === date || (v.events ?? []).some((e) => onDate(e.at)));
+  const active = views.filter((v) => (v.createdDate >= from && v.createdDate <= to) || inRange(v.completedAt) || (v.lastCheckedAt && v.lastCheckedAt >= from && v.lastCheckedAt <= to) || (v.events ?? []).some((e) => inRange(e.at)));
   const activeKeys = new Set(active.map((v) => v.key));
   let unknownPriority = false; let unknownDone = false;
 
@@ -526,9 +537,9 @@ export function buildDayLog(data: AppData, date: string, today: string): string 
     const evs = (v.events ?? []).filter((e) => (e.kind === 'done' || e.kind === 'undone') && upTo(e));
     if (evs.length) return evs[evs.length - 1].kind === 'done' ? '완료' : '미완료';
     if (!v.completed) return '미완료';
-    if (v.completedAt) return dateKey(v.completedAt) <= date ? '완료' : '미완료';
+    if (v.completedAt) return dateKey(v.completedAt) <= to ? '완료' : '미완료';
     if (live) return '완료';
-    unknownDone = true; return '완료(완료일 기록 없음)';
+    unknownDone = true; return '완료';
   };
   const priorityAt = (v: TaskView): boolean => {
     const evs = (v.events ?? []).filter((e) => e.kind === 'star' && upTo(e));
@@ -537,40 +548,56 @@ export function buildDayLog(data: AppData, date: string, today: string): string 
     if (v.starred) unknownPriority = true;
     return false;
   };
+  /** 이 업무를 기록에 올릴 대표 날짜: 완료일 > 등록일 > 기간 내 마지막 활동일 */
+  const recordDate = (v: TaskView, state: string): string => {
+    if (state === '완료' && v.completedAt && inRange(v.completedAt)) return dayOf(v.completedAt);
+    if (v.createdDate >= from && v.createdDate <= to) return v.createdDate;
+    const days = (v.events ?? []).filter((e) => inRange(e.at)).map((e) => dayOf(e.at)).concat(v.lastCheckedAt && v.lastCheckedAt >= from && v.lastCheckedAt <= to ? [v.lastCheckedAt] : []).sort();
+    return days[days.length - 1] ?? from;
+  };
 
-  type Block = { name: string; memos: string[]; tasks: string[] };
+  type Item = { date: string; order: number; text: string };
+  type Block = { name: string; tasks: Item[]; memos: Item[] };
   const blocks = new Map<string, Block>();
-  const block = (projectId: string) => { let b = blocks.get(projectId); if (!b) { b = { name: projectNameOf(data.projects, projectId), memos: [], tasks: [] }; blocks.set(projectId, b); } return b; };
+  const block = (projectId: string) => { let b = blocks.get(projectId); if (!b) { b = { name: projectNameOf(data.projects, projectId), tasks: [], memos: [] }; blocks.set(projectId, b); } return b; };
 
-  data.memos.filter((m) => onDate(m.createdAt)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((m) => {
+  data.memos.filter((m) => inRange(m.createdAt)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((m) => {
     const mine = data.tasks.filter((t) => t.sourceMemoIds?.includes(m.id));
     const lines = m.content.split(/\r?\n/).filter((l) => l.trim());
-    // 등록된 업무가 같은 날 업무 목록에 나오면 원문은 다시 쓰지 않고, 업무로 옮기지 않은 줄만 남긴다.
+    // 등록된 업무가 같은 기록에 나오면 원문은 다시 쓰지 않고, 업무로 옮기지 않은 줄만 남긴다.
     const covered = mine.length > 0 && mine.every((t) => activeKeys.has(`T:${t.id}`));
     const label = memoLabel(m);
     const shown = covered ? lines.filter((l) => !lineCoveredBy(l, mine)) : lines;
     if (!shown.length) return;
     const tag = covered ? '업무로 옮기지 않은 메모' : label === '미정리' ? '미정리 메모' : label === '참고용' ? '참고용 메모' : '메모';
-    block(m.projectId).memos.push(`- [${tag}] ${hhmm(m.createdAt)}\n${shown.map((l) => `  ${l.trim()}`).join('\n')}`);
+    const d = dayOf(m.createdAt);
+    block(m.projectId).memos.push({ date: d, order: 0, text: `- ${md(d)} [${tag}] ${shown[0].trim()}${shown.slice(1).map((l) => `\n    ${l.trim()}`).join('')}` });
   });
 
-  active.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((v) => {
-    const notes: string[] = [];
-    if (v.createdDate !== date) notes.push(`등록 ${shortDate(v.createdDate)}`);
+  const star = (v: TaskView) => (priorityAt(v) ? 0 : 1);
+  active.forEach((v) => {
     const state = stateAt(v);
-    if (state === '완료' && onDate(v.completedAt)) notes.push('당일 완료');
-    (v.events ?? []).filter((e) => onDate(e.at)).forEach((e) => {
-      if (e.kind === 'status' && e.status && e.status !== '완료') notes.push(`${e.status}로 변경`);
-      if (e.kind === 'check') notes.push(`확인${e.note ? `: ${e.note}` : ''}`);
+    const d = recordDate(v, state);
+    const notes: string[] = [];
+    if (v.createdDate < from) notes.push(`등록 ${md(v.createdDate)}`);
+    if (kind === 'week' && state === '완료' && v.completedAt && inRange(v.completedAt) && d !== dayOf(v.completedAt)) notes.push(`${md(dayOf(v.completedAt))} 완료`);
+    (v.events ?? []).filter((e) => inRange(e.at)).forEach((e) => {
+      const when = kind === 'week' ? `${md(dayOf(e.at))} ` : '';
+      if (e.kind === 'status' && e.status && e.status !== '완료') notes.push(`${when}${e.status}로 변경`);
+      if (e.kind === 'check') notes.push(`${when}확인${e.note ? `: ${e.note}` : ''}`);
     });
-    block(v.projectId).tasks.push(`- [${state}]${priorityAt(v) ? ' ★우선처리' : ''} ${v.title}${notes.length ? ` (${notes.join(' · ')})` : ''}`);
+    const pri = priorityAt(v);
+    block(v.projectId).tasks.push({ date: d, order: star(v) * 1e6 + (v.sortKey ?? 5e5), text: `- ${md(d)} [${state}]${pri ? '[우선 처리]' : ''} ${v.title}${notes.length ? ` (${notes.join(' · ')})` : ''}` });
   });
   // 완료 업무로 기록된 AI 정리의 ‘진행 사항’(그날 이미 끝낸 일)
-  latestSummaries(data.summaries).filter((s) => s.date === date).forEach((s) => s.progress.forEach((p) => block(s.projectId).tasks.push(`- [완료] ${p.text}`)));
+  latestSummaries(data.summaries).filter((s) => s.date >= from && s.date <= to).forEach((s) => s.progress.forEach((p) => block(s.projectId).tasks.push({ date: s.date, order: 9e6, text: `- ${md(s.date)} [완료] ${p.text}` })));
 
+  const byDate = (x: Item, y: Item) => x.date.localeCompare(y.date) || x.order - y.order;
   const order = [...data.projects.map((p) => p.id), UNASSIGNED];
-  const body = [...blocks.entries()].sort((a, b) => { const x = order.indexOf(a[0]); const y = order.indexOf(b[0]); return (x < 0 ? 999 : x) - (y < 0 ? 999 : y); }).map(([, b]) =>
-    [`■ ${b.name}`, b.memos.length ? `메모\n${b.memos.join('\n')}` : '', b.tasks.length ? `업무\n${b.tasks.join('\n')}` : ''].filter(Boolean).join('\n')).join('\n\n');
-  const notes = [unknownPriority ? '※ 이 날짜의 우선 처리 여부는 이력이 저장돼 있지 않아 표시하지 않았습니다.' : '', unknownDone ? '※ 일부 완료 업무는 완료일이 기록돼 있지 않아 날짜를 확인할 수 없습니다.' : ''].filter(Boolean).join('\n');
-  return [`[일일 업무 기록] ${date} (${weekdayKo(date)})`, body || '이 날짜에 기록된 메모나 업무가 없습니다.', notes].filter(Boolean).join('\n\n');
+  const sorted = [...blocks.entries()].sort((a, b) => { const x = order.indexOf(a[0]); const y = order.indexOf(b[0]); return (x < 0 ? 999 : x) - (y < 0 ? 999 : y); });
+  const body = sorted.map(([, b]) => [`[${b.name}]`, ...b.tasks.sort(byDate).map((i) => i.text), ...b.memos.sort(byDate).map((i) => i.text)].join('\n')).join('\n\n');
+  const notes = [unknownPriority ? '※ 이 기간의 우선 처리 여부는 이력이 저장돼 있지 않아 표시하지 않았습니다.' : '', unknownDone ? '※ 일부 완료 업무는 완료일이 기록돼 있지 않아 날짜를 확인할 수 없습니다.' : ''].filter(Boolean).join('\n');
+  const head = kind === 'day' ? `■ 일일 업무 기록\n날짜: ${dotDate(from)}` : `■ 주간 업무 기록\n기간: ${dotDate(from)} ~ ${dotDate(to)}`;
+  const empty = !body;
+  return { text: [head, body || (kind === 'day' ? '이 날짜에 기록된 메모나 업무가 없습니다.' : '이 기간에 기록된 메모나 업무가 없습니다.'), notes].filter(Boolean).join('\n\n'), empty, from, to };
 }
