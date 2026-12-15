@@ -166,3 +166,6 @@
 .compact-todos .wk-main-btn{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left;font:inherit;color:inherit}
 .compact-todos .wk-main-btn .wk-title,.compact-todos .wk-main-btn .wk-sub{display:block}.compact-todos .wk-main-btn .wk-sub>span+span{margin-left:8px}
 .compact-todos .wk-list{border:0;background:transparent;box-shadow:none;border-radius:0}
+.wk-quick:not(.mini) textarea{min-height:220px;font-size:17px;line-height:1.65}
+.wk-quick:not(.mini) .wk-quick-top select{height:34px;font-size:14px}
+@media(max-width:767px){.wk-quick:not(.mini) textarea{min-height:260px}}
