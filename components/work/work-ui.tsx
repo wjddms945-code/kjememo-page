@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import {
-  addDays, buildDayLog, buildReport, lineCoveredBy, memoLabel, moveInZones, splitZones, uid, byPriority, computeStats, daysBetween, emptyRow, filterViews, flagsOf, formatDaily, formatWeekly, isInboxMemo,
+  projectColorOf, addDays, buildDayLog, buildReport, lineCoveredBy, memoLabel, moveInZones, splitZones, uid, byPriority, computeStats, daysBetween, emptyRow, filterViews, flagsOf, formatDaily, formatWeekly, isInboxMemo,
   shortDate, STATUSES, dateKey, type AppData, type Memo, type OrderEntry, type ReviewRow, type TaskFilter, type TaskPatch, type TaskStatus, type TaskView,
 } from '@/lib/work-model';
 
@@ -53,13 +53,14 @@ export function TaskRow({ v, api, showProject = true, simple = false, handle, dr
       if (v.status === '진행중' || v.status === '회신대기' || v.status === '검수필요') badges.push({ text: v.status, tone: v.status === '검수필요' ? 'purple' : v.status === '회신대기' ? 'orange' : 'blue' });
     } else if (v.completedAt) badges.push({ text: `완료 ${shortDate(dateKey(v.completedAt))}`, tone: 'gray' });
   }
+  const pc = { '--pc': projectColorOf(api.data.projects, v.projectId) } as React.CSSProperties;
   const urgent = !simple && (f.dueOverdue || f.checkOverdue);
   if (simple) return <div data-row-key={v.key} className={`wk-row compact ${v.starred ? 'is-pri' : ''} ${dragging ? 'dragging' : ''}`}
     onPointerDown={handle?.onDown} onPointerMove={handle?.onMove} onPointerUp={handle?.onUp} onPointerCancel={handle?.onCancel} onContextMenu={(e) => e.preventDefault()}>
     <Checkbox checked={v.completed} onCheckedChange={(checked) => api.setCompleted(v.key, checked === true)} aria-label={`${v.title} 완료`} />
     <button type="button" className="wk-main wk-main-btn" onClick={onOpen ?? (() => api.openDetail(v.key))}>
+      <span className="wk-sub">{showProject && <span className="wk-proj" style={pc}>{v.projectName}</span>}<span className="wk-date">{shortDate(v.createdDate)}</span></span>
       <span className="wk-title">{v.title}</span>
-      <span className="wk-sub">{showProject && <span className="wk-proj">{v.projectName}</span>}<span className="wk-date">{shortDate(v.createdDate)}</span></span>
     </button>
     <button className={`wk-star ${v.starred ? 'on' : ''}`} onClick={() => api.toggleStar(v.key)} aria-label={v.starred ? '우선 처리 해제' : '우선 처리로 지정'} aria-pressed={!!v.starred}><Star size={18} /></button>
   </div>;
@@ -68,7 +69,7 @@ export function TaskRow({ v, api, showProject = true, simple = false, handle, dr
     <div className="wk-main">
       <div className="wk-title">{v.title}</div>
       <div className="wk-sub">
-        {showProject && <span className="wk-proj">{v.projectName}</span>}
+        {showProject && <span className="wk-proj" style={pc}>{v.projectName}</span>}
         <span className="wk-date">등록 {shortDate(v.createdDate)}</span>
         {badges.map((b) => <span key={b.text} className={`wk-badge ${b.tone}`}>{b.text}</span>)}
       </div>
@@ -122,7 +123,7 @@ export function MemoCard({ memo, api, compact }: { memo: Memo; api: WorkApi; com
   const projectName = memo.projectId ? api.data.projects.find((p) => p.id === memo.projectId)?.name ?? '삭제된 프로젝트' : '미분류';
   const tone = label === '미정리' ? '' : label === '등록완료' ? 'ok' : 'legacy';
   return <article className="wk-memo">
-    <div className="wk-memo-head"><span className="wk-proj">{projectName}</span><span className="wk-date">{stamp}</span>{label && <span className={`wk-state ${tone}`}>{label}</span>}
+    <div className="wk-memo-head"><span className="wk-proj" style={{ '--pc': projectColorOf(api.data.projects, memo.projectId ?? '') } as React.CSSProperties}>{projectName}</span><span className="wk-date">{stamp}</span>{label && <span className={`wk-state ${tone}`}>{label}</span>}
       <DropdownMenu><DropdownMenuTrigger className="icon-button wk-memo-more" aria-label="메모 더보기"><MoreHorizontal size={17} /></DropdownMenuTrigger><DropdownMenuContent align="end" className="menu-content"><DropdownMenuItem onClick={() => api.editMemo(memo)}>수정</DropdownMenuItem><DropdownMenuItem variant="destructive" onClick={() => api.deleteMemo(memo)}>삭제</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
     <div className={`wk-memo-text ${long && !open ? 'clamp' : ''}`}>{memo.content}</div>
     {long && <button className="wk-more" onClick={() => setOpen(!open)}>{open ? '접기' : '원문 전체 보기'}</button>}
@@ -166,7 +167,7 @@ export function HomeView({ api }: { api: WorkApi }) {
   const { views, data, today } = api;
   const stats = useMemo(() => computeStats(views, data.memos, today), [views, data.memos, today]);
   const counts = new Map<string, number>(); views.forEach((v) => { if (!v.completed) counts.set(v.projectId, (counts.get(v.projectId) ?? 0) + 1); });
-  const projects = [...counts.entries()].map(([id, count]) => ({ id, count, name: id === '' ? '미분류' : data.projects.find((p) => p.id === id)?.name ?? '삭제된 프로젝트' })).sort((a, b) => b.count - a.count);
+  const projects = [...counts.entries()].map(([id, count]) => ({ id, count, name: id === '' ? '미분류' : data.projects.find((p) => p.id === id)?.name ?? '삭제된 프로젝트' })).sort((a, b) => { const ia = data.projects.findIndex((p) => p.id === a.id); const ib = data.projects.findIndex((p) => p.id === b.id); return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib); });
   const maxCount = Math.max(1, ...projects.map((p) => p.count));
   const recent = [...data.memos].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
   return <section className="wk-view wk-home">
@@ -176,7 +177,7 @@ export function HomeView({ api }: { api: WorkApi }) {
       <button className={`wk-kpi ${stats.unorganized ? 'warn' : ''}`} onClick={api.goMemos}><span>미정리 메모</span><strong>{stats.unorganized}</strong></button>
     </div>
     <section className="wk-section"><div className="wk-section-head"><h2>프로젝트별 미완료</h2></div>
-      {projects.length ? <div className="project-workload">{projects.map((p) => <button key={p.id || 'none'} onClick={() => api.goProject(p.id, 'open')}><span className="workload-name">{p.name}</span><span className="workload-track"><i style={{ width: `${Math.max(10, (p.count / maxCount) * 100)}%` }} /></span><strong>{p.count}</strong><ChevronRight size={17} /></button>)}</div> : <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div>}
+      {projects.length ? <div className="project-workload">{projects.map((p) => <button key={p.id || 'none'} style={{ '--pc': projectColorOf(data.projects, p.id) } as React.CSSProperties} onClick={() => api.goProject(p.id, 'open')}><span className="workload-name">{p.name}</span><span className="workload-track"><i style={{ width: `${Math.max(10, (p.count / maxCount) * 100)}%` }} /></span><strong>{p.count}</strong><ChevronRight size={17} /></button>)}</div> : <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div>}
     </section>
     <DayLogCopy api={api} />
     <section className="wk-section"><div className="wk-section-head"><h2>최근 업무메모</h2>{data.memos.length > 8 && <button onClick={api.goMemos}>전체보기 <ChevronRight size={14} /></button>}</div>

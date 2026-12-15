@@ -1,7 +1,26 @@
 // 업무노트 데이터 모델과 순수 로직 (UI 없음).
 // 기존 저장 구조(projects / memos / summaries)는 그대로 두고 신규 필드는 모두 선택값으로 추가한다.
 
-export type Project = { id: string; name: string; createdAt: string };
+export type Project = { id: string; name: string; createdAt: string; color?: string; order?: number };
+
+/* ───────── 프로젝트 색상·순서 ───────── */
+export const PROJECT_COLORS = ['#2563eb', '#0d9488', '#c2410c', '#7c3aed', '#be185d', '#4d7c0f', '#0369a1', '#b45309', '#6d28d9', '#047857', '#b91c1c', '#475569'];
+const hashId = (id: string) => { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0; return h; };
+/** 저장된 색이 없으면 프로젝트 id로 고정 색을 정한다(순서가 바뀌어도 변하지 않음). */
+export const projectColor = (p: Project | undefined | null) => p?.color ?? PROJECT_COLORS[hashId(p?.id ?? '') % PROJECT_COLORS.length];
+export const projectColorOf = (projects: Project[], id: string) => id ? projectColor(projects.find((p) => p.id === id)) : '#64748b';
+/** 새 프로젝트: 아직 쓰이지 않은 색 중 첫 번째(모두 쓰였으면 가장 적게 쓰인 색). */
+export const pickNewColor = (projects: Project[]) => {
+  const used = new Map<string, number>(); projects.forEach((p) => used.set(projectColor(p), (used.get(projectColor(p)) ?? 0) + 1));
+  return [...PROJECT_COLORS].sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0))[0];
+};
+/** order 값 기준 정렬(없으면 기존 배열 순서 유지). */
+export const sortProjects = (projects: Project[]): Project[] => projects.map((p, i) => ({ p, k: p.order ?? i, i })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.p);
+export const orderProjects = (projects: Project[], ids: string[]): Project[] => {
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const seq = [...ids.filter((id) => byId.has(id)), ...projects.map((p) => p.id).filter((id) => !ids.includes(id))];
+  return seq.map((id, i) => ({ ...byId.get(id)!, order: i }));
+};
 
 export const STATUSES = ['미착수', '진행중', '회신대기', '검수필요', '완료'] as const;
 export type TaskStatus = (typeof STATUSES)[number];
@@ -74,7 +93,7 @@ export const validAppData = (value: unknown): value is Omit<AppData, 'tasks'> & 
   const c = value as Partial<AppData>;
   return Array.isArray(c.projects) && Array.isArray(c.memos) && Array.isArray(c.summaries) && (c.tasks === undefined || Array.isArray(c.tasks));
 };
-export const normalizeData = (value: Omit<AppData, 'tasks'> & { tasks?: Task[] }): AppData => ({ ...value, tasks: value.tasks ?? [] });
+export const normalizeData = (value: Omit<AppData, 'tasks'> & { tasks?: Task[] }): AppData => ({ ...value, projects: sortProjects(value.projects), tasks: value.tasks ?? [] });
 
 const mergeById = <T extends { id: string }>(local: T[], remote: T[], updatedAt?: (item: T) => string) => {
   const merged = new Map(local.map((item) => [item.id, item]));
@@ -85,7 +104,7 @@ const mergeById = <T extends { id: string }>(local: T[], remote: T[], updatedAt?
   return [...merged.values()];
 };
 export const mergeAppData = (local: AppData, remote: AppData): AppData => ({
-  projects: mergeById(local.projects, remote.projects),
+  projects: sortProjects(mergeById(local.projects, remote.projects)),
   memos: mergeById(local.memos, remote.memos, (item) => item.updatedAt),
   summaries: mergeById(local.summaries, remote.summaries, (item) => item.updatedAt),
   tasks: mergeById(local.tasks, remote.tasks, (item) => item.updatedAt),
