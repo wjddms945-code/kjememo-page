@@ -1,7 +1,12 @@
 // 업무노트 데이터 모델과 순수 로직 (UI 없음).
 // 기존 저장 구조(projects / memos / summaries)는 그대로 두고 신규 필드는 모두 선택값으로 추가한다.
 
-export type Project = { id: string; name: string; createdAt: string; color?: string; order?: number };
+export type Project = { id: string; name: string; createdAt: string; color?: string; order?: number; status?: 'active' | 'closed'; closedAt?: string };
+export const isClosed = (p: Project | undefined | null) => p?.status === 'closed';
+export const activeProjects = (projects: Project[]) => projects.filter((p) => !isClosed(p));
+/** 선택 목록용: 진행 중 프로젝트 + 현재 선택된 프로젝트(종료됐어도 값이 사라지지 않게). */
+export const selectableProjects = (projects: Project[], currentId?: string | null) => projects.filter((p) => !isClosed(p) || p.id === currentId);
+export const firstActiveId = (projects: Project[]) => (projects.find((p) => !isClosed(p)) ?? projects[0])?.id ?? '';
 
 /* ───────── 프로젝트 색상·순서 ───────── */
 export const PROJECT_COLORS = ['#2563eb', '#0d9488', '#c2410c', '#7c3aed', '#be185d', '#4d7c0f', '#0369a1', '#b45309', '#6d28d9', '#047857', '#b91c1c', '#475569'];

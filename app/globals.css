@@ -194,3 +194,28 @@
 .compact-todos .wk-row.compact .wk-star{width:30px;height:30px;margin-top:-4px}
 .compact-todos .wk-zone.priority .wk-slot+.wk-slot{border-top:1px solid #f1e6c8}
 .compact-todos .wk-main-btn .wk-sub>span+span{margin-left:0}
+
+/* 프로젝트 메뉴 레이아웃 정리 */
+.proj-title{display:flex;align-items:center;justify-content:space-between;gap:8px;white-space:nowrap}.proj-title>span{white-space:nowrap;flex:none}
+.sidebar .proj-title.sidebar-section-title{margin:6px 0 0;padding:0 8px 0 11px}
+.proj-order-btn,.mobile-project-menu .proj-order-btn{width:auto;height:22px;min-width:0;flex:none;display:inline-flex;justify-content:center;padding:0 4px;border:0;border-radius:5px;background:transparent;color:#2563eb;font-size:12px;font-weight:600;letter-spacing:0;line-height:1;cursor:pointer}
+.proj-order-btn.on,.mobile-project-menu .proj-order-btn.on{background:transparent;color:#1d4fd6;font-weight:700}
+.proj-order-btn:hover{background:#eef3fb}
+.mobile-menu-divider.proj-title{margin:3px 5px 0;padding:7px 6px 3px;font-size:11px;letter-spacing:.04em}
+.proj-grip,.mobile-project-menu .proj-grip{width:22px;height:34px;padding:0;flex:none;display:grid;place-items:center;justify-content:center;color:#9aa5b4}
+.project-row{min-height:36px}.project-row+.project-row{margin-top:1px}.project-select{height:36px;gap:8px;padding:0 6px 0 9px}
+.project-row.reordering .project-select{padding-left:2px}.project-more-ph{width:36px;flex:none}
+.project-select span{flex:1;text-align:left}
+.project-select small{min-width:16px;text-align:right}
+.global-nav button{height:38px}.global-nav{gap:1px;padding-bottom:12px;margin-top:8px}.brand-row{padding-bottom:18px}
+.mobile-project-menu button{height:38px}.mobile-project-menu .mobile-proj-item>button{height:38px;padding:0 8px}
+.mobile-proj-item{min-height:38px}.mobile-proj-item>button .mobile-menu-label{flex:1;min-width:0;justify-content:flex-start;text-align:left}.mobile-proj-item>button>span:last-child{margin-left:auto;text-align:right}
+.mobile-project-menu .mobile-proj-item .proj-grip{height:38px}
+.proj-manage-link{width:100%;height:32px;margin-bottom:4px;padding:0 11px;border:0;border-radius:7px;background:transparent;color:#647389;font-size:12.5px;text-align:left;cursor:pointer}.proj-manage-link:hover,.proj-manage-link.active{background:#eef2f7;color:#2a3a52}
+/* 프로젝트 종료/관리 */
+.proj-text-btn{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:#2563eb;font-size:13px;font-weight:600;cursor:pointer;flex:none}.proj-text-btn:hover{background:#eef3fb}
+.proj-manage .project-tabs{margin-bottom:6px}.proj-manage-list{display:block}.proj-manage-row{display:flex;align-items:center;border-bottom:1px solid #eef1f5}
+.proj-manage-open{flex:1;min-width:0;height:46px;display:flex;align-items:center;gap:9px;padding:0 4px;border:0;background:transparent;text-align:left;font-size:15px;cursor:pointer;color:#1f2a39}
+.proj-manage-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.proj-manage-open small{color:#7a8798;font-size:13px}.proj-manage-open svg{color:#a3adba;flex:none}
+.proj-closed-note{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px;padding:8px 12px;border-radius:9px;background:#f3f5f8;color:#5b6a7e;font-size:13px}
+.close-warn{display:block;margin-top:10px;color:#b45309}

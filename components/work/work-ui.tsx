@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import {
-  projectColorOf, addDays, buildDayLog, buildReport, lineCoveredBy, memoLabel, moveInZones, splitZones, uid, byPriority, computeStats, daysBetween, emptyRow, filterViews, flagsOf, formatDaily, formatWeekly, isInboxMemo,
+  projectColorOf, isClosed, activeProjects, selectableProjects, addDays, buildDayLog, buildReport, lineCoveredBy, memoLabel, moveInZones, splitZones, uid, byPriority, computeStats, daysBetween, emptyRow, filterViews, flagsOf, formatDaily, formatWeekly, isInboxMemo,
   shortDate, STATUSES, dateKey, type AppData, type Memo, type OrderEntry, type ReviewRow, type TaskFilter, type TaskPatch, type TaskStatus, type TaskView,
 } from '@/lib/work-model';
 
@@ -100,7 +100,7 @@ export function QuickMemo({ api, scope }: { api: WorkApi; scope: 'full' | 'mini'
     <div className="wk-quick-top">
       <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="프로젝트 선택">
         <option value="">프로젝트 선택 (미선택 시 미분류)</option>
-        {api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        {activeProjects(api.data.projects).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
     </div>
     <textarea ref={ref} value={text} rows={scope === 'mini' ? 3 : 4} placeholder="메모하거나 대화를 그대로 붙여넣으세요. 여러 업무를 한 번에 적어도 돼요." aria-label="업무메모 입력"
@@ -167,7 +167,7 @@ export function HomeView({ api }: { api: WorkApi }) {
   const { views, data, today } = api;
   const stats = useMemo(() => computeStats(views, data.memos, today), [views, data.memos, today]);
   const counts = new Map<string, number>(); views.forEach((v) => { if (!v.completed) counts.set(v.projectId, (counts.get(v.projectId) ?? 0) + 1); });
-  const projects = [...counts.entries()].map(([id, count]) => ({ id, count, name: id === '' ? '미분류' : data.projects.find((p) => p.id === id)?.name ?? '삭제된 프로젝트' })).sort((a, b) => { const ia = data.projects.findIndex((p) => p.id === a.id); const ib = data.projects.findIndex((p) => p.id === b.id); return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib); });
+  const projects = [...counts.entries()].filter(([id]) => !isClosed(data.projects.find((p) => p.id === id))).map(([id, count]) => ({ id, count, name: id === '' ? '미분류' : data.projects.find((p) => p.id === id)?.name ?? '삭제된 프로젝트' })).sort((a, b) => { const ia = data.projects.findIndex((p) => p.id === a.id); const ib = data.projects.findIndex((p) => p.id === b.id); return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib); });
   const maxCount = Math.max(1, ...projects.map((p) => p.count));
   const recent = [...data.memos].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
   return <section className="wk-view wk-home">
@@ -279,7 +279,7 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
     return <>{list.map((v) => <div key={v.key} className="wk-slot">{t && t.before === v.key && v.key !== drag?.key && <div className="wk-drop-line" />}<TaskRow v={v} api={api} simple handle={handleFor(v)} dragging={drag?.key === v.key} onOpen={() => { if (!lastEnd.current) api.openDetail(v.key); }} /></div>)}{t && t.before === null && <div className="wk-drop-line" />}</>;
   };
   return <section className="wk-view global-todos-view compact-todos">
-    <div className="wk-toolbar"><select className="wk-select" value={projectId ?? '__all'} onChange={(e) => onProject(e.target.value === '__all' ? null : e.target.value)} aria-label="프로젝트 선택"><option value="__all">전체 프로젝트</option>{api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="">미분류</option></select>
+    <div className="wk-toolbar"><select className="wk-select" value={projectId ?? '__all'} onChange={(e) => onProject(e.target.value === '__all' ? null : e.target.value)} aria-label="프로젝트 선택"><option value="__all">전체 프로젝트</option>{selectableProjects(api.data.projects, projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="">미분류</option></select>
       <button className={`wk-search-btn ${searchOpen || search ? 'on' : ''}`} onClick={() => setSearchOpen((o) => !o)} aria-label="업무 검색" aria-expanded={searchOpen}><Search size={18} /></button></div>
     {searchOpen && <label className="todo-search wk-search-box"><Search size={16} /><input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="업무 검색" aria-label="업무 검색" /></label>}
     {total === 0 ? <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div> : <>
@@ -379,7 +379,7 @@ export function ReviewDialog({ api, memoId, onClose }: { api: WorkApi; memoId: s
   };
   return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="app-dialog wk-review"><DialogHeader><DialogTitle>업무 등록</DialogTitle>
     <DialogDescription>미완료로 관리할 업무를 선택하세요. 원본 메모는 별도로 보관됩니다.</DialogDescription></DialogHeader>
-    <div className="wk-review-meta"><select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="프로젝트"><option value="">미분류</option>{api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+    <div className="wk-review-meta"><select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="프로젝트"><option value="">미분류</option>{selectableProjects(api.data.projects, projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
       <button className="wk-ghost sm" onClick={() => setItems((list) => list.map((i) => ({ ...i, selected: i.registered ? false : !allSelected })))}>{allSelected ? '전체 해제' : '전체 선택'}</button>
       <button className="wk-ghost sm" onClick={merge} disabled={pickedForMerge.length < 2}>선택 항목 합치기</button></div>
     <div className="wk-reg-list">
@@ -423,7 +423,7 @@ export function TaskDetailDialog({ api, taskKey, onClose }: { api: WorkApi; task
   return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="app-dialog wk-detail-dialog"><DialogHeader><DialogTitle>업무 상세</DialogTitle><DialogDescription>{v.projectName} · 등록 {v.createdDate}{v.completed && v.completedAt ? ` · 완료 ${dateKey(v.completedAt)}` : ''}</DialogDescription></DialogHeader>
     <div className="wk-form">
       <label className="full">업무명<input className="dialog-input" value={f.title} onChange={(e) => set('title', e.target.value)} /></label>
-      {v.ref.kind === 'task' && <label>프로젝트<select value={f.projectId} onChange={(e) => set('projectId', e.target.value)}><option value="">미분류</option>{api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+      {v.ref.kind === 'task' && <label>프로젝트<select value={f.projectId} onChange={(e) => set('projectId', e.target.value)}><option value="">미분류</option>{selectableProjects(api.data.projects, f.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       <label>상태<select value={f.status} onChange={(e) => set('status', e.target.value as TaskStatus)}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
       <label>담당자<input value={f.owner} onChange={(e) => set('owner', e.target.value)} /></label>
       <label>협업자<input value={f.collaborators} onChange={(e) => set('collaborators', e.target.value)} /></label>
