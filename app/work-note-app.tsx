@@ -9,7 +9,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import {
-  buildViews, byPriority, memoLabel, checkPatch, computeStats, dateKey, isInboxMemo, memoState, mergeAppData, normalizeData, patchTask, registerRows, statusPatch, completePatch, todayKey, uid, validAppData,
+  applyOrder, buildViews, byPriority, memoLabel, removeTaskByKey, toggleStarOrder, checkPatch, computeStats, dateKey, mergeAppData, normalizeData, patchTask, registerRows, statusPatch, completePatch, todayKey, uid, validAppData,
   type AppData, type DailySummary, type Memo, type Project, type TaskFilter, type TaskPatch, type TaskView, type TodoItem,
 } from '@/lib/work-model';
 import { HomeView, MemoCard, MemoInboxView, MiniHelpDialog, MiniView, ReportView, ReviewDialog, TaskDetailDialog, TaskList, TodosView, type WorkApi } from '@/components/work/work-ui';
@@ -111,8 +111,6 @@ export default function Home() {
   const [openDates, setOpenDates] = useState<Set<string>>(new Set(['2026-09-03']));
   const [openSummaries, setOpenSummaries] = useState<Set<string>>(new Set(['2026-09-03']));
   const [expandedMemos, setExpandedMemos] = useState<Set<string>>(new Set());
-  const [showTodos, setShowTodos] = useState(false);
-  const [todoFilter, setTodoFilter] = useState<TaskFilter>('all');
   const [todoProjectFilter, setTodoProjectFilter] = useState<string | null>(null);
   const [detailKey, setDetailKey] = useState<string | null>(null);
   const [review, setReview] = useState<{ memoId: string; manual: boolean } | null>(null);
@@ -456,14 +454,14 @@ export default function Home() {
     return commit((current) => patchTask(current, ref, (cur) => make(cur, now), now));
   };
   const openProjectView = (projectId: string, tab: 'memos' | 'open' | 'done' | 'ref' = 'memos') => { setSelectedProjectId(projectId); setProjectTab(tab); setAppView('project'); setProjectPickerOpen(false); };
-  const openTodosView = (filter: TaskFilter = 'all', projectId: string | null = null) => { setTodoProjectFilter(projectId); setTodoFilter(filter); setAppView('todos'); setProjectPickerOpen(false); };
+  const openTodosView = (_filter: TaskFilter = 'all', projectId: string | null = null) => { setTodoProjectFilter(projectId); setAppView('todos'); setProjectPickerOpen(false); };
   const confirmDelete = () => {
     if (!deleteTarget) return;
     const { type, id } = deleteTarget;
     const ok = commit((current) => {
       if (type === 'memo') return { ...current, memos: current.memos.filter((item) => item.id !== id) };
       if (type === 'summary') return { ...current, summaries: current.summaries.filter((item) => item.id !== id) };
-      if (type === 'task') return { ...current, tasks: current.tasks.filter((item) => `T:${item.id}` !== id) };
+      if (type === 'task') return removeTaskByKey(current, id, new Date().toISOString());
       return { projects: current.projects.filter((item) => item.id !== id), memos: current.memos.filter((item) => item.projectId !== id), summaries: current.summaries.filter((item) => item.projectId !== id), tasks: current.tasks.filter((item) => item.projectId !== id) };
     });
     setDeleteTarget(null);
@@ -550,7 +548,8 @@ ${rawCopy(date, memos)}`;
     data, views, today, mini: mode === 'mini', syncLabel,
     saveMemo: (text, projectId) => { const memo = addMemo(text, projectId); if (memo) flash('메모가 저장되었습니다.'); return !!memo; },
     deleteMemo: (memo) => setDeleteTarget({ type: 'memo', id: memo.id, label: '이 메모' }),
-    toggleStar: (key) => { changeTask(key, (cur) => ({ starred: !cur.starred })); },
+    toggleStar: (key) => { commit((current) => { const now = new Date().toISOString(); return applyOrder(current, toggleStarOrder(buildViews(current), key), now); }); },
+    reorderTasks: (order) => { commit((current) => applyOrder(current, order, new Date().toISOString())); },
     setCompleted,
     setStatus: (key, status) => { if (changeTask(key, (cur, now) => statusPatch(cur, status, now))) flash(status === '완료' ? '업무가 완료 처리되었습니다.' : '업무 상태가 변경되었습니다.'); },
     updateTask: (key, patch, status) => { if (changeTask(key, (cur, now) => ({ ...patch, ...(status && status !== cur.status ? statusPatch(cur, status, now) : {}) }))) flash('업무 정보를 저장했어요.'); },
@@ -622,7 +621,7 @@ ${rawCopy(date, memos)}`;
       </header>
       <div className="content">
         {appView === 'home' && <HomeView api={api} />}
-        {appView === 'todos' && <TodosView api={api} filter={todoFilter} projectId={todoProjectFilter} onFilter={setTodoFilter} onProject={setTodoProjectFilter} />}
+        {appView === 'todos' && <TodosView api={api} projectId={todoProjectFilter} onProject={setTodoProjectFilter} />}
         {appView === 'memos' && <MemoInboxView api={api} />}
         {appView === 'report' && <ReportView api={api} />}
         {appView === 'project' && <><div className="desktop-title"><h1>{project?.name ?? '프로젝트를 만들어주세요'}</h1><p>떠오르는 내용을 그대로 남겨두세요.</p></div>

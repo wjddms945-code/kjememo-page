@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, Info, MoreHorizontal, PictureInPicture2, Plus, Search, Star, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronRight, ClipboardCopy, ExternalLink, Info, ChevronLeft, GripVertical, MoreHorizontal, Plus, Search, Star, X } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import {
-  addDays, buildReport, memoLabel, uid, byPriority, computeStats, daysBetween, doneToday, emptyRow, filterViews, flagsOf, formatDaily, formatWeekly, isInboxMemo, MEMO_STATE_LABEL, memoState,
-  priorityRank, shortDate, STATUSES, TASK_STALE_DAYS, FILTER_LABEL, dateKey, type AppData, type Memo, type ReviewRow, type TaskFilter, type TaskPatch, type TaskStatus, type TaskView,
+  addDays, buildDayLog, buildReport, lineCoveredBy, memoLabel, moveInZones, splitZones, uid, byPriority, computeStats, daysBetween, emptyRow, filterViews, flagsOf, formatDaily, formatWeekly, isInboxMemo,
+  shortDate, STATUSES, dateKey, type AppData, type Memo, type OrderEntry, type ReviewRow, type TaskFilter, type TaskPatch, type TaskStatus, type TaskView,
 } from '@/lib/work-model';
 
 export type WorkApi = {
@@ -15,6 +15,7 @@ export type WorkApi = {
   saveMemo: (text: string, projectId: string) => boolean;
   deleteMemo: (memo: Memo) => void;
   toggleStar: (key: string) => void;
+  reorderTasks: (order: OrderEntry[]) => void;
   setCompleted: (key: string, completed: boolean) => void;
   setStatus: (key: string, status: TaskStatus) => void;
   updateTask: (key: string, patch: TaskPatch, status?: TaskStatus) => void;
@@ -36,22 +37,25 @@ export type WorkApi = {
   copy: (text: string, message: string) => void;
 };
 
-const STATUS_CLASS: Record<TaskStatus, string> = { 미착수: 's0', 진행중: 's1', 회신대기: 's2', 검수필요: 's3', 완료: 's4' };
 
 /* ───────── 업무 한 줄 ───────── */
-export function TaskRow({ v, api, showProject = true }: { v: TaskView; api: WorkApi; showProject?: boolean }) {
+type RowHandle = { onDown: (e: React.PointerEvent<HTMLElement>) => void; onMove: (e: React.PointerEvent<HTMLElement>) => void; onUp: (e: React.PointerEvent<HTMLElement>) => void; onCancel: () => void };
+export function TaskRow({ v, api, showProject = true, simple = false, handle, dragging = false }: { v: TaskView; api: WorkApi; showProject?: boolean; simple?: boolean; handle?: RowHandle; dragging?: boolean }) {
   const f = flagsOf(v, api.today);
   const badges: { text: string; tone: 'red' | 'orange' | 'blue' | 'gray' | 'purple' }[] = [];
-  if (!v.completed) {
-    if (f.dueOverdue) badges.push({ text: `마감 ${daysBetween(v.dueDate ?? api.today, api.today)}일 지연`, tone: 'red' });
-    if (f.checkOverdue) badges.push({ text: `확인일 ${daysBetween(v.nextCheckDate ?? api.today, api.today)}일 경과`, tone: 'orange' });
-    if (f.dueToday) badges.push({ text: '오늘 마감', tone: 'blue' });
-    if (f.checkToday) badges.push({ text: '오늘 확인', tone: 'blue' });
-    if (!badges.length && v.nextCheckDate) badges.push({ text: `확인 ${shortDate(v.nextCheckDate)}`, tone: 'gray' });
-    if (v.status === '진행중' || v.status === '회신대기' || v.status === '검수필요') badges.push({ text: v.status, tone: v.status === '검수필요' ? 'purple' : v.status === '회신대기' ? 'orange' : 'blue' });
-  } else if (v.completedAt) badges.push({ text: `완료 ${shortDate(dateKey(v.completedAt))}`, tone: 'gray' });
-  const urgent = f.dueOverdue || f.checkOverdue;
-  return <div className={`wk-row ${v.completed ? 'is-done' : ''} ${urgent ? 'is-urgent' : ''}`}>
+  if (!simple) {
+    if (!v.completed) {
+      if (f.dueOverdue) badges.push({ text: `마감 ${daysBetween(v.dueDate ?? api.today, api.today)}일 지연`, tone: 'red' });
+      if (f.checkOverdue) badges.push({ text: `확인일 ${daysBetween(v.nextCheckDate ?? api.today, api.today)}일 경과`, tone: 'orange' });
+      if (f.dueToday) badges.push({ text: '오늘 마감', tone: 'blue' });
+      if (f.checkToday) badges.push({ text: '오늘 확인', tone: 'blue' });
+      if (!badges.length && v.nextCheckDate) badges.push({ text: `확인 ${shortDate(v.nextCheckDate)}`, tone: 'gray' });
+      if (v.status === '진행중' || v.status === '회신대기' || v.status === '검수필요') badges.push({ text: v.status, tone: v.status === '검수필요' ? 'purple' : v.status === '회신대기' ? 'orange' : 'blue' });
+    } else if (v.completedAt) badges.push({ text: `완료 ${shortDate(dateKey(v.completedAt))}`, tone: 'gray' });
+  }
+  const urgent = !simple && (f.dueOverdue || f.checkOverdue);
+  return <div data-row-key={v.key} className={`wk-row ${handle ? 'has-handle' : ''} ${v.completed ? 'is-done' : ''} ${urgent ? 'is-urgent' : ''} ${dragging ? 'dragging' : ''}`}>
+    {handle && <button className="wk-grip" onPointerDown={handle.onDown} onPointerMove={handle.onMove} onPointerUp={handle.onUp} onPointerCancel={handle.onCancel} aria-label={`${v.title} 순서 변경 (끌어서 이동)`}><GripVertical size={16} /></button>}
     <Checkbox checked={v.completed} onCheckedChange={(checked) => api.setCompleted(v.key, checked === true)} aria-label={`${v.title} 완료`} />
     <div className="wk-main">
       <div className="wk-title">{v.title}</div>
@@ -61,7 +65,7 @@ export function TaskRow({ v, api, showProject = true }: { v: TaskView; api: Work
         {badges.map((b) => <span key={b.text} className={`wk-badge ${b.tone}`}>{b.text}</span>)}
       </div>
     </div>
-    <button className={`wk-star ${v.starred ? 'on' : ''}`} onClick={() => api.toggleStar(v.key)} aria-label={v.starred ? '중요 표시 해제' : '중요 표시'} aria-pressed={!!v.starred}><Star size={16} /></button>
+    {!v.completed && <button className={`wk-star ${v.starred ? 'on' : ''}`} onClick={() => api.toggleStar(v.key)} aria-label={v.starred ? '우선 처리 해제' : '우선 처리로 지정'} aria-pressed={!!v.starred}><Star size={16} /></button>}
     <button className="wk-detail" onClick={() => api.openDetail(v.key)} aria-label={`${v.title} 상세보기`}>상세</button>
   </div>;
 }
@@ -134,8 +138,21 @@ export function MemoInboxView({ api, initialFilter = 'unorganized' }: { api: Wor
 }
 
 /* ───────── 홈 ───────── */
-const Kpi = ({ label, value, tone, onClick }: { label: string; value: number; tone?: string; onClick: () => void }) => <button className={`wk-kpi ${tone ?? ''}`} onClick={onClick}><span>{label}</span><strong>{value}</strong></button>;
-const Chip = ({ label, value, onClick }: { label: string; value: number; onClick: () => void }) => <button className="wk-kpi-chip" onClick={onClick}>{label} <b>{value}</b></button>;
+
+function DayLogCopy({ api }: { api: WorkApi }) {
+  const [date, setDate] = useState(api.today);
+  const text = useMemo(() => buildDayLog(api.data, date, api.today), [api.data, date, api.today]);
+  const shift = (days: number) => setDate((d) => addDays(d, days));
+  return <section className="wk-section wk-daylog"><div className="wk-section-head"><h2>일자별 업무 기록</h2></div>
+    <div className="wk-day-controls">
+      <button className="wk-icon" onClick={() => shift(-1)} aria-label="이전 날짜"><ChevronLeft size={18} /></button>
+      <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="조회 날짜" />
+      <button className="wk-icon" onClick={() => shift(1)} aria-label="다음 날짜"><ChevronRight size={18} /></button>
+      <button className="wk-primary sm" onClick={() => api.copy(text, `${date} 업무 기록을 복사했어요`)}><ClipboardCopy size={13} /> 전체 복사</button>
+    </div>
+    <details className="wk-day-preview"><summary>내용 보기</summary><pre>{text}</pre></details>
+  </section>;
+}
 
 export function HomeView({ api }: { api: WorkApi }) {
   const { views, data, today } = api;
@@ -153,6 +170,7 @@ export function HomeView({ api }: { api: WorkApi }) {
     <section className="wk-section"><div className="wk-section-head"><h2>프로젝트별 미완료</h2></div>
       {projects.length ? <div className="project-workload">{projects.map((p) => <button key={p.id || 'none'} onClick={() => api.goProject(p.id, 'open')}><span className="workload-name">{p.name}</span><span className="workload-track"><i style={{ width: `${Math.max(10, (p.count / maxCount) * 100)}%` }} /></span><strong>{p.count}</strong><ChevronRight size={17} /></button>)}</div> : <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div>}
     </section>
+    <DayLogCopy api={api} />
     <section className="wk-section"><div className="wk-section-head"><h2>최근 업무메모</h2>{data.memos.length > 8 && <button onClick={api.goMemos}>전체보기 <ChevronRight size={14} /></button>}</div>
       {recent.length ? <div className="wk-memo-list">{recent.map((m) => <MemoCard key={m.id} memo={m} api={api} />)}</div> : <div className="wk-empty">아직 메모가 없어요. 위에 첫 메모를 남겨보세요.</div>}
     </section>
@@ -160,26 +178,82 @@ export function HomeView({ api }: { api: WorkApi }) {
 }
 
 /* ───────── 미완료 업무 전체 ───────── */
-export function TodosView({ api, filter, projectId, onFilter, onProject }: { api: WorkApi; filter: TaskFilter; projectId: string | null; onFilter: (f: TaskFilter) => void; onProject: (id: string | null) => void }) {
+type DragState = { key: string; target: { zone: 'P' | 'G'; before: string | null } | null };
+export function TodosView({ api, projectId, onProject }: { api: WorkApi; projectId: string | null; onProject: (id: string | null) => void }) {
   const [search, setSearch] = useState('');
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const base = useMemo(() => filterViews(api.views, filter, api.today), [api.views, filter, api.today]);
-  const stats = useMemo(() => computeStats(api.views, api.data.memos, api.today), [api.views, api.data.memos, api.today]);
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const pointerY = useRef(0);
+  const scroller = useRef<number | null>(null);
+  const { P, G } = useMemo(() => splitZones(api.views), [api.views]);
   const q = search.trim().toLocaleLowerCase('ko-KR');
-  const sorter = filter === 'done' ? (a: TaskView, b: TaskView) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '') : (a: TaskView, b: TaskView) => Number(!!b.starred) - Number(!!a.starred) || byPriority(api.today)(a, b);
-  const items = base.filter((v) => (projectId === null || v.projectId === projectId) && (!q || v.title.toLocaleLowerCase('ko-KR').includes(q) || v.projectName.toLocaleLowerCase('ko-KR').includes(q))).sort(sorter);
-  const groups = new Map<string, TaskView[]>(); items.forEach((v) => groups.set(v.projectId, [...(groups.get(v.projectId) ?? []), v]));
-  const order = (id: string) => { const i = api.data.projects.findIndex((p) => p.id === id); return i < 0 ? 999 : i; };
-  const groupList = [...groups.entries()].sort((a, b) => order(a[0]) - order(b[0]));
-  const starred = api.views.filter((v) => !v.completed && v.starred).length;
-  const doneCount = api.views.filter((v) => v.completed).length;
-  const filters: [TaskFilter, string, number][] = [['all', '전체', stats.open], ['starred', '★ 중요', starred], ['attention', '확인 필요', stats.attention], ['waiting', '회신대기', stats.waiting], ['review', '검수필요', stats.review], ['done', '완료', doneCount]];
+  const match = (v: TaskView) => (projectId === null || v.projectId === projectId) && (!q || v.title.toLocaleLowerCase('ko-KR').includes(q) || v.projectName.toLocaleLowerCase('ko-KR').includes(q));
+  const vp = P.filter(match); const vg = G.filter(match);
+  const total = P.length + G.length;
+  const setDragState = (next: DragState | null) => { dragRef.current = next; setDrag(next); };
+  const stopScroll = () => { if (scroller.current !== null) { window.clearInterval(scroller.current); scroller.current = null; } };
+  useEffect(() => stopScroll, []);
+
+  const down = (v: TaskView) => (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointerY.current = e.clientY;
+    setDragState({ key: v.key, target: null });
+    stopScroll();
+    scroller.current = window.setInterval(() => { const y = pointerY.current; if (y < 90) window.scrollBy(0, -14); else if (y > window.innerHeight - 90) window.scrollBy(0, 14); }, 16);
+  };
+  const move = (e: React.PointerEvent<HTMLElement>) => {
+    const cur = dragRef.current;
+    if (!cur) return;
+    pointerY.current = e.clientY;
+    const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+    const zoneEl = el?.closest<HTMLElement>('[data-zone]');
+    if (!zoneEl) return;
+    const zone = zoneEl.dataset.zone as 'P' | 'G';
+    const keys = (zone === 'P' ? vp : vg).map((v) => v.key).filter((k) => k !== cur.key);
+    const rowEl = el?.closest<HTMLElement>('[data-row-key]');
+    const rowKey = rowEl?.dataset.rowKey;
+    let before: string | null;
+    if (rowEl && rowKey && rowKey !== cur.key) {
+      const r = rowEl.getBoundingClientRect();
+      before = e.clientY < r.top + r.height / 2 ? rowKey : keys[keys.indexOf(rowKey) + 1] ?? null;
+    } else if (rowEl) { const own = (zone === 'P' ? vp : vg).map((v) => v.key); before = own[own.indexOf(cur.key) + 1] ?? null; }
+    else {
+      const first = zoneEl.querySelector<HTMLElement>('[data-row-key]');
+      before = first && keys.length && e.clientY < first.getBoundingClientRect().top ? keys[0] : null;
+    }
+    if (cur.target?.zone === zone && cur.target.before === before) return;
+    setDragState({ ...cur, target: { zone, before } });
+  };
+  const up = () => {
+    stopScroll();
+    const cur = dragRef.current;
+    setDragState(null);
+    if (!cur?.target) return;
+    const { zone, before } = cur.target;
+    const visible = (zone === 'P' ? vp : vg).map((v) => v.key).filter((k) => k !== cur.key);
+    const full = (zone === 'P' ? P : G).map((v) => v.key).filter((k) => k !== cur.key);
+    // 필터·검색 중이어도 보이는 업무 기준 위치를 전체 순서의 위치로 바꿔 저장한다.
+    const resolved = before ?? (visible.length ? full[full.indexOf(visible[visible.length - 1]) + 1] ?? null : null);
+    api.reorderTasks(moveInZones(P.map((v) => v.key), G.map((v) => v.key), cur.key, zone, resolved));
+  };
+  const cancel = () => { stopScroll(); setDragState(null); };
+  const handleFor = (v: TaskView): RowHandle => ({ onDown: down(v), onMove: move, onUp: up, onCancel: cancel });
+  const rows = (list: TaskView[], zone: 'P' | 'G') => {
+    const t = drag?.target?.zone === zone ? drag.target : null;
+    return <>{list.map((v) => <div key={v.key} className="wk-slot">{t && t.before === v.key && v.key !== drag?.key && <div className="wk-drop-line" />}<TaskRow v={v} api={api} simple handle={handleFor(v)} dragging={drag?.key === v.key} /></div>)}{t && t.before === null && <div className="wk-drop-line" />}</>;
+  };
   return <section className="wk-view global-todos-view">
-    <header className="page-heading"><div><span className="eyebrow">모든 프로젝트</span><h1>{filter === 'done' ? '완료한 업무' : '미완료 업무'}</h1></div><strong className="total-count">{items.length}건</strong></header>
-    <div className="wk-chips">{filters.map(([k, label, n]) => <button key={k} className={filter === k ? 'active' : ''} onClick={() => onFilter(k)}>{label} <b>{n}</b></button>)}</div>
+    <header className="page-heading"><div><span className="eyebrow">모든 프로젝트</span><h1>미완료 업무</h1></div><strong className="total-count">{total}건</strong></header>
     <div className="wk-toolbar"><select className="wk-select" value={projectId ?? '__all'} onChange={(e) => onProject(e.target.value === '__all' ? null : e.target.value)} aria-label="프로젝트 선택"><option value="__all">전체 프로젝트</option>{api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="">미분류</option></select><label className="todo-search"><Search size={16} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="업무 검색" aria-label="업무 검색" /></label></div>
-    {groupList.length ? <div className="todo-project-groups">{groupList.map(([id, tasks]) => { const isCollapsed = collapsed.has(id); return <section key={id || 'none'} className="todo-project-group"><button className="todo-project-heading" aria-expanded={!isCollapsed} onClick={() => setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; })}><span>{isCollapsed ? <ChevronRight size={18} /> : <ChevronDown size={18} />}<strong>{tasks[0].projectName}</strong></span><b>{tasks.length}</b></button>{!isCollapsed && <TaskList items={tasks} api={api} empty="" showProject={false} />}</section>; })}</div>
-      : <div className="wk-empty"><CheckCircle2 size={16} /> {filter === 'done' ? '완료한 업무가 아직 없어요.' : stats.open === 0 ? '남은 업무가 없어요.' : '조건에 맞는 업무가 없어요.'}</div>}
+    {total === 0 ? <div className="wk-empty"><CheckCircle2 size={16} /> 남은 업무가 없어요.</div> : <>
+      <section className={`wk-zone priority ${drag?.target?.zone === 'P' ? 'over' : ''}`} data-zone="P"><h2><Star size={14} /> 우선 처리 <b>{vp.length}</b></h2>
+        {vp.length ? <div className="wk-list">{rows(vp, 'P')}</div> : <div className="wk-zone-empty">{drag?.target?.zone === 'P' ? <div className="wk-drop-line" /> : null}중요한 업무를 여기로 끌어 놓으면 맨 위에 고정돼요.</div>}
+      </section>
+      <section className="wk-zone" data-zone="G"><h2>미완료 업무 <b>{vg.length}</b></h2>
+        {vg.length ? <div className="wk-list">{rows(vg, 'G')}</div> : <div className="wk-zone-empty">{drag?.target?.zone === 'G' ? <div className="wk-drop-line" /> : null}{vp.length ? '일반 업무가 없어요.' : '조건에 맞는 업무가 없어요.'}</div>}
+      </section></>}
   </section>;
 }
 
@@ -238,16 +312,15 @@ export function MiniHelpDialog({ open, onOpenChange, miniUrl, onCopy, onLaunch }
 }
 
 /* ───────── 업무 등록 ───────── */
-type RegItem = { id: string; text: string; selected: boolean; registered: boolean };
+type RegItem = { id: string; text: string; lines: string[]; selected: boolean; registered: boolean };
 export function ReviewDialog({ api, memoId, onClose }: { api: WorkApi; memoId: string | null; manual?: boolean; onClose: () => void }) {
   const memo = memoId ? api.data.memos.find((m) => m.id === memoId) : undefined;
   const [projectId, setProjectId] = useState(() => memo?.projectId ?? '');
   const [items, setItems] = useState<RegItem[]>(() => {
     if (!memo) return [];
-    const flat = (s: string) => s.toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
-    const done = new Set(api.data.tasks.filter((t) => t.sourceMemoIds?.includes(memo.id)).map((t) => flat(t.title)));
+    const mine = api.data.tasks.filter((t) => t.sourceMemoIds?.includes(memo.id));
     // 화면 너비에 따른 자동 줄바꿈이 아니라 실제 줄바꿈(Enter) 기준으로만 나눈다. 빈 줄은 제외.
-    return memo.content.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((text) => { const registered = done.has(flat(text)); return { id: uid(), text, selected: !registered, registered }; });
+    return memo.content.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((text) => { const registered = lineCoveredBy(text, mine); return { id: uid(), text, lines: [text], selected: !registered, registered }; });
   });
   if (!memo) return null;
   const set = (id: string, patch: Partial<RegItem>) => setItems((list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)));
@@ -259,10 +332,12 @@ export function ReviewDialog({ api, memoId, onClose }: { api: WorkApi; memoId: s
     const ids = new Set(pickedForMerge.map((i) => i.id));
     const first = pickedForMerge[0];
     const text = pickedForMerge.map((i) => i.text.trim()).filter(Boolean).join(' / ');
-    return list.flatMap((i) => (i.id === first.id ? [{ ...i, text, selected: true }] : ids.has(i.id) ? [] : [i]));
+    const lines = pickedForMerge.flatMap((i) => i.lines);
+    return list.flatMap((i) => (i.id === first.id ? [{ ...i, text, lines, selected: true }] : ids.has(i.id) ? [] : [i]));
   });
   const register = () => {
-    const rows = valid.map((i) => ({ ...emptyRow(projectId), title: i.text.trim() }));
+    // 합쳐서 등록해도 원본 줄을 sourceLines로 남겨 같은 줄이 다시 등록되지 않게 한다.
+    const rows = valid.map((i) => ({ ...emptyRow(projectId), title: i.text.trim(), sourceLines: i.lines }));
     if (projectId !== memo.projectId) api.setMemoProject(memo.id, projectId);
     const result = api.registerRows(memo.id, rows);
     if (result.created > 0) { onClose(); api.goProject(projectId, 'open'); }
@@ -280,7 +355,7 @@ export function ReviewDialog({ api, memoId, onClose }: { api: WorkApi; memoId: s
         {i.registered ? <span className="wk-badge gray">등록됨</span> : <button className="wk-icon" onClick={() => setItems((list) => list.filter((x) => x.id !== i.id))} aria-label="항목 삭제"><X size={15} /></button>}
       </div>)}
     </div>
-    <div className="wk-review-add"><button className="wk-secondary sm" onClick={() => setItems((list) => [...list, { id: uid(), text: '', selected: true, registered: false }])}><Plus size={13} /> 항목 추가</button></div>
+    <div className="wk-review-add"><button className="wk-secondary sm" onClick={() => setItems((list) => [...list, { id: uid(), text: '', lines: [], selected: true, registered: false }])}><Plus size={13} /> 항목 추가</button></div>
     <DialogFooter className="wk-review-footer"><button className="button-secondary" onClick={() => { api.markReference(memo.id); onClose(); }}>참고용 메모로 보관</button><button className="button-primary" onClick={register} disabled={valid.length === 0}>미완료 업무 {valid.length}건 등록</button></DialogFooter>
   </DialogContent></Dialog>;
 }
@@ -303,8 +378,8 @@ export function TaskDetailDialog({ api, taskKey, onClose }: { api: WorkApi; task
   const set = <K extends keyof typeof f>(key: K, value: (typeof f)[K]) => setF((cur) => ({ ...cur, [key]: value }));
   const quick = (days: number) => setNextCheck(addDays(api.today, days));
   const save = () => {
-    if (v.editable && !f.title.trim()) return;
-    api.updateTask(v.key, { ...(v.editable ? { title: f.title.trim(), projectId: f.projectId } : {}), owner: f.owner.trim() || undefined, collaborators: f.collaborators.trim() || undefined, requestedAt: f.requestedAt || undefined, dueDate: f.dueDate || undefined, nextCheckDate: f.nextCheckDate || undefined, followUp: f.followUp.trim() || undefined }, f.status);
+    if (!f.title.trim()) return;
+    api.updateTask(v.key, { title: f.title.trim(), ...(v.ref.kind === 'task' ? { projectId: f.projectId } : {}), owner: f.owner.trim() || undefined, collaborators: f.collaborators.trim() || undefined, requestedAt: f.requestedAt || undefined, dueDate: f.dueDate || undefined, nextCheckDate: f.nextCheckDate || undefined, followUp: f.followUp.trim() || undefined }, f.status);
     onClose();
   };
   const history = [...(v.events ?? [])].reverse().slice(0, 8);
@@ -312,9 +387,8 @@ export function TaskDetailDialog({ api, taskKey, onClose }: { api: WorkApi; task
   const at = (iso: string) => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="app-dialog wk-detail-dialog"><DialogHeader><DialogTitle>업무 상세</DialogTitle><DialogDescription>{v.projectName} · 등록 {v.createdDate}{v.completed && v.completedAt ? ` · 완료 ${dateKey(v.completedAt)}` : ''}</DialogDescription></DialogHeader>
     <div className="wk-form">
-      <label className="full">업무명<input className="dialog-input" value={f.title} onChange={(e) => set('title', e.target.value)} disabled={!v.editable} /></label>
-      {!v.editable && <p className="wk-hint full"><Info size={13} /> AI 정리에서 가져온 업무예요. 업무명은 해당 날짜의 AI 정리에서 수정할 수 있어요.</p>}
-      {v.editable && <label>프로젝트<select value={f.projectId} onChange={(e) => set('projectId', e.target.value)}><option value="">미분류</option>{api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+      <label className="full">업무명<input className="dialog-input" value={f.title} onChange={(e) => set('title', e.target.value)} /></label>
+      {v.ref.kind === 'task' && <label>프로젝트<select value={f.projectId} onChange={(e) => set('projectId', e.target.value)}><option value="">미분류</option>{api.data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       <label>상태<select value={f.status} onChange={(e) => set('status', e.target.value as TaskStatus)}>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
       <label>담당자<input value={f.owner} onChange={(e) => set('owner', e.target.value)} /></label>
       <label>협업자<input value={f.collaborators} onChange={(e) => set('collaborators', e.target.value)} /></label>

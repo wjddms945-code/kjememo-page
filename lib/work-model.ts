@@ -6,7 +6,7 @@ export type Project = { id: string; name: string; createdAt: string };
 export const STATUSES = ['미착수', '진행중', '회신대기', '검수필요', '완료'] as const;
 export type TaskStatus = (typeof STATUSES)[number];
 
-export type TaskEvent = { at: string; kind: 'created' | 'status' | 'check' | 'done' | 'undone'; status?: TaskStatus; note?: string };
+export type TaskEvent = { at: string; kind: 'created' | 'status' | 'check' | 'done' | 'undone' | 'star'; status?: TaskStatus; note?: string };
 
 /** 기존 TodoItem·신규 Task가 공통으로 가지는 선택 필드. 값이 없어도 정상 동작해야 한다. */
 export type TaskMeta = {
@@ -25,6 +25,10 @@ export type TaskMeta = {
   needsReview?: boolean;
   sourceMemoIds?: string[];
   starred?: boolean;
+  /** 목록 내 사용자가 정한 순서(작을수록 위). 없으면 최신 등록순으로 맨 위에 둔다. */
+  sortKey?: number;
+  /** 업무 등록 때 하나로 합쳐진 원본 메모 줄들. 같은 줄의 중복 등록을 막는 데 쓴다. */
+  sourceLines?: string[];
 };
 
 export type TodoItem = { id: string; text: string; completed: boolean } & TaskMeta;
@@ -122,7 +126,7 @@ export function buildViews(data: AppData): TaskView[] {
     summary.nextActions.forEach((item) => {
       const { id, text, completed, ...meta } = item;
       const ref: TaskRef = { kind: 'legacy', summaryId: summary.id, todoId: id };
-      views.push({ ...meta, key: refKey(ref), ref, projectId: summary.projectId, projectName: projectNameOf(data.projects, summary.projectId), title: text, completed, status: resolveStatus(completed, meta.status), createdDate: summary.date, createdAt: summary.createdAt, editable: false });
+      views.push({ ...meta, key: refKey(ref), ref, projectId: summary.projectId, projectName: projectNameOf(data.projects, summary.projectId), title: text, completed, status: resolveStatus(completed, meta.status), createdDate: summary.date, createdAt: summary.createdAt, editable: true });
     });
   });
   data.tasks.forEach((task) => {
@@ -154,19 +158,23 @@ export const checkPatch = (cur: TaskView, note: string, nextCheckDate: string | 
   lastCheckedAt: dateKey(now), nextCheckDate: nextCheckDate || undefined, events: addEvent(cur.events, { at: now, kind: 'check', note: note.trim() || undefined }),
 });
 
-const updateTodoInRawText = (rawText: string, targetText: string, completed: boolean) => {
+/** AI 정리 원문의 ‘다음 할 일’ 줄을 체크/이름변경/삭제한다. */
+const rewriteTodoLine = (rawText: string, targetText: string, op: { done?: boolean; rename?: string; remove?: boolean }) => {
   const aliases: Record<string, string> = { '다음 할 일': 'nextActions', 다음할일: 'nextActions', '현재 상황': 'x', 현재상황: 'x', '결정 사항': 'x', 결정사항: 'x', '진행 사항': 'x', 진행사항: 'x', 메모: 'x' };
   let current: string | null = null;
   let changed = false;
-  return rawText.replace(/\r\n/g, '\n').split('\n').map((line) => {
+  const out: string[] = [];
+  rawText.replace(/\r\n/g, '\n').split('\n').forEach((line) => {
     const heading = line.trim().match(/^\[\s*([^\]]+?)\s*\]\s*$/);
-    if (heading) { current = aliases[heading[1].replace(/\s+/g, ' ').trim()] ?? null; return line; }
-    if (changed || current !== 'nextActions') return line;
-    const item = line.match(/^(\s*[-*•]?\s*)\[([xX ])\](\s*)(.*)$/);
-    if (!item || item[4].trim() !== targetText) return line;
+    if (heading) { current = aliases[heading[1].replace(/\s+/g, ' ').trim()] ?? null; out.push(line); return; }
+    const item = !changed && current === 'nextActions' ? line.match(/^(\s*[-*•]?\s*)\[([xX ])\](\s*)(.*)$/) : null;
+    if (!item || item[4].trim() !== targetText) { out.push(line); return; }
     changed = true;
-    return `${item[1]}[${completed ? 'x' : ' '}]${item[3]}${item[4]}`;
-  }).join('\n');
+    if (op.remove) return;
+    const mark = op.done === undefined ? item[2] : op.done ? 'x' : ' ';
+    out.push(`${item[1]}[${mark}]${item[3]}${op.rename ?? item[4]}`);
+  });
+  return out.join('\n');
 };
 
 export function findView(data: AppData, ref: TaskRef) { const key = refKey(ref); return buildViews(data).find((v) => v.key === key); }
@@ -181,12 +189,75 @@ export function patchTask(data: AppData, ref: TaskRef, make: (cur: TaskView) => 
       if (summary.id !== ref.summaryId) return summary;
       const item = summary.nextActions.find((i) => i.id === ref.todoId);
       if (!item) return summary;
-      const nextItem: TodoItem = { ...item, ...meta, ...(completed !== undefined ? { completed } : {}) };
-      const rawText = completed !== undefined && completed !== item.completed ? updateTodoInRawText(summary.rawText, item.text, completed) : summary.rawText;
+      const renamed = title !== undefined && title.trim() && title.trim() !== item.text ? title.trim() : undefined;
+      const nextItem: TodoItem = { ...item, ...meta, ...(completed !== undefined ? { completed } : {}), ...(renamed ? { text: renamed } : {}) };
+      let rawText = completed !== undefined && completed !== item.completed ? rewriteTodoLine(summary.rawText, item.text, { done: completed }) : summary.rawText;
+      if (renamed) rawText = rewriteTodoLine(rawText, item.text, { rename: renamed });
       return { ...summary, rawText, nextActions: summary.nextActions.map((i) => (i.id === ref.todoId ? nextItem : i)), updatedAt: now };
     }) };
   }
   return { ...data, tasks: data.tasks.map((task) => (task.id === ref.id ? { ...task, ...meta, ...(title !== undefined ? { title } : {}), ...(completed !== undefined ? { completed } : {}), ...(projectId !== undefined ? { projectId } : {}), updatedAt: now } : task)) };
+}
+
+/** 키로 업무를 삭제한다. 기존 AI 정리 업무는 해당 정리의 ‘다음 할 일’에서 제거한다. */
+export function removeTaskByKey(data: AppData, key: string, now: string): AppData {
+  if (key.startsWith('T:')) return { ...data, tasks: data.tasks.filter((t) => `T:${t.id}` !== key) };
+  const [, summaryId, todoId] = key.split(':');
+  return { ...data, summaries: data.summaries.map((s) => {
+    if (s.id !== summaryId) return s;
+    const item = s.nextActions.find((i) => i.id === todoId);
+    if (!item) return s;
+    return { ...s, rawText: rewriteTodoLine(s.rawText, item.text, { remove: true }), nextActions: s.nextActions.filter((i) => i.id !== todoId), updatedAt: now };
+  }) };
+}
+
+/* ───────── 우선 처리 영역 / 순서 ───────── */
+/** 사용자가 정한 순서. 아직 순서가 없는 새 업무는 최신순으로 맨 위. */
+export const orderCmp = (a: TaskView, b: TaskView) => {
+  const x = a.sortKey; const y = b.sortKey;
+  if (x === undefined && y === undefined) return b.createdAt.localeCompare(a.createdAt);
+  if (x === undefined) return -1;
+  if (y === undefined) return 1;
+  return x - y;
+};
+export function splitZones(views: TaskView[]) {
+  const open = views.filter((v) => !v.completed).sort(orderCmp);
+  return { P: open.filter((v) => v.starred), G: open.filter((v) => !v.starred) };
+}
+export type OrderEntry = { key: string; starred: boolean };
+export function moveInZones(P: string[], G: string[], key: string, zone: 'P' | 'G', before: string | null): OrderEntry[] {
+  const p = P.filter((k) => k !== key); const g = G.filter((k) => k !== key);
+  const list = zone === 'P' ? p : g;
+  const at = before === null ? -1 : list.indexOf(before);
+  list.splice(at < 0 ? list.length : at, 0, key);
+  return [...p.map((k) => ({ key: k, starred: true })), ...g.map((k) => ({ key: k, starred: false }))];
+}
+/** 별표(우선 처리) 토글: 켜면 우선 처리 맨 위, 끄면 일반 맨 위. */
+export function toggleStarOrder(views: TaskView[], key: string): OrderEntry[] {
+  const { P, G } = splitZones(views);
+  const pinned = P.some((v) => v.key === key);
+  return moveInZones(P.map((v) => v.key), G.map((v) => v.key), key, pinned ? 'G' : 'P', (pinned ? G[0]?.key : P[0]?.key) ?? null);
+}
+/** 새 순서·고정 상태를 저장한다. 바뀐 업무만 갱신하고, 우선 처리 변경은 이력(star)에 남긴다. */
+export function applyOrder(data: AppData, order: OrderEntry[], now: string): AppData {
+  const pos = new Map(order.map((o, i) => [o.key, { i, starred: o.starred }]));
+  const touch = <T extends TaskMeta>(item: T, key: string): T => {
+    const p = pos.get(key);
+    if (!p) return item;
+    const was = !!item.starred;
+    if (item.sortKey === p.i && was === p.starred) return item;
+    return { ...item, sortKey: p.i, starred: p.starred, ...(was !== p.starred ? { events: addEvent(item.events, { at: now, kind: 'star', note: p.starred ? 'on' : 'off' }) } : {}) };
+  };
+  let changed = false;
+  const tasks = data.tasks.map((t) => { const n = touch(t, `T:${t.id}`); if (n === t) return t; changed = true; return { ...n, updatedAt: now }; });
+  const summaries = data.summaries.map((s) => {
+    let touched = false;
+    const nextActions = s.nextActions.map((i) => { const n = touch(i, `L:${s.id}:${i.id}`); if (n !== i) touched = true; return n; });
+    if (!touched) return s;
+    changed = true;
+    return { ...s, nextActions, updatedAt: now };
+  });
+  return changed ? { ...data, tasks, summaries } : data;
 }
 
 /* ───────── 우선순위 / 집계 ───────── */
@@ -274,7 +345,7 @@ export function findDuplicate(title: string, projectId: string, views: TaskView[
 /* ───────── AI 분석 결과 → 검토 행 ───────── */
 export type ReviewRow = {
   id: string; selected: boolean; title: string; projectId: string; status: TaskStatus; owner: string; collaborators: string; dueDate: string; nextCheckDate: string;
-  needsReview: boolean; evidence: string; action: 'new' | 'update' | 'skip'; targetKey?: string; dupLabel?: string; dupSameMemo?: boolean;
+  needsReview: boolean; evidence: string; action: 'new' | 'update' | 'skip'; sourceLines?: string[]; targetKey?: string; dupLabel?: string; dupSameMemo?: boolean;
 };
 const clean = (v: unknown, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -346,7 +417,7 @@ export function registerRows(data: AppData, memoId: string | null, rows: ReviewR
     const task: Task = {
       id: uid(), projectId: row.projectId, title: row.title.trim(), completed: done, status: row.status, createdAt: nowIso, updatedAt: nowIso, statusChangedAt: nowIso,
       owner: row.owner.trim() || undefined, collaborators: row.collaborators.trim() || undefined, dueDate: row.dueDate || undefined, nextCheckDate: row.nextCheckDate || undefined,
-      needsReview: row.needsReview || undefined, sourceMemoIds: memoId ? [memoId] : undefined, completedAt: done ? doneAt : undefined,
+      needsReview: row.needsReview || undefined, sourceMemoIds: memoId ? [memoId] : undefined, sourceLines: row.sourceLines?.length ? row.sourceLines : undefined, completedAt: done ? doneAt : undefined,
       events: done ? [{ at: nowIso, kind: 'created' }, { at: doneAt, kind: 'done' }] : [{ at: nowIso, kind: 'created' }],
     };
     next = { ...next, tasks: [...next.tasks, task] };
@@ -403,4 +474,79 @@ export function formatWeekly(entries: ReportEntry[], from: string, to: string) {
   const main = groupByProject(actual).map(([name, items]) => `[${name}]\n${items.map((e, i) => `${i + 1}. ${workLine(e)}${e.kind === 'done' ? ' 완료' : ''}`).join('\n')}`).join('\n\n');
   const next = plan.length ? `\n\n■ 예정\n${groupByProject(plan).map(([name, items]) => `[${name}]\n${items.map((e) => `- ${e.title}`).join('\n')}`).join('\n\n')}` : '';
   return `[주간업무보고] ${from} ~ ${to}\n\n${main || '집계된 업무가 없습니다.'}${next}`;
+}
+
+/* ───────── 일자별 업무 기록 (GPT 일일업무일지용 복사) ───────── */
+const weekdayKo = (date: string) => new Intl.DateTimeFormat('ko-KR', { weekday: 'short' }).format(new Date(`${date}T12:00:00`)).replace('요일', '');
+const hhmm = (iso: string) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const flatText = (s: string) => s.toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
+/** 이 줄이 이미 업무로 등록된 줄인지(합쳐 등록한 경우 포함) 판단한다. */
+export const lineCoveredBy = (line: string, tasks: Task[]) => {
+  const f = flatText(line);
+  if (!f) return true;
+  return tasks.some((t) => (t.sourceLines ?? []).some((l) => flatText(l) === f) || flatText(t.title) === f || (f.length >= 4 && flatText(t.title).includes(f)));
+};
+
+export function buildDayLog(data: AppData, date: string, today: string): string {
+  const views = buildViews(data);
+  const endMs = new Date(`${date}T23:59:59`).getTime();
+  const onDate = (iso?: string) => !!iso && dateKey(iso) === date;
+  const upTo = (e: TaskEvent) => new Date(e.at).getTime() <= endMs;
+  const live = date >= today; // 오늘·미래 조회는 현재 상태가 곧 그 시점 상태
+
+  const active = views.filter((v) => v.createdDate === date || onDate(v.completedAt) || v.lastCheckedAt === date || (v.events ?? []).some((e) => onDate(e.at)));
+  const activeKeys = new Set(active.map((v) => v.key));
+  let unknownPriority = false; let unknownDone = false;
+
+  const stateAt = (v: TaskView): string => {
+    const evs = (v.events ?? []).filter((e) => (e.kind === 'done' || e.kind === 'undone') && upTo(e));
+    if (evs.length) return evs[evs.length - 1].kind === 'done' ? '완료' : '미완료';
+    if (!v.completed) return '미완료';
+    if (v.completedAt) return dateKey(v.completedAt) <= date ? '완료' : '미완료';
+    if (live) return '완료';
+    unknownDone = true; return '완료(완료일 기록 없음)';
+  };
+  const priorityAt = (v: TaskView): boolean => {
+    const evs = (v.events ?? []).filter((e) => e.kind === 'star' && upTo(e));
+    if (evs.length) return evs[evs.length - 1].note === 'on';
+    if (live) return !!v.starred;
+    if (v.starred) unknownPriority = true;
+    return false;
+  };
+
+  type Block = { name: string; memos: string[]; tasks: string[] };
+  const blocks = new Map<string, Block>();
+  const block = (projectId: string) => { let b = blocks.get(projectId); if (!b) { b = { name: projectNameOf(data.projects, projectId), memos: [], tasks: [] }; blocks.set(projectId, b); } return b; };
+
+  data.memos.filter((m) => onDate(m.createdAt)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((m) => {
+    const mine = data.tasks.filter((t) => t.sourceMemoIds?.includes(m.id));
+    const lines = m.content.split(/\r?\n/).filter((l) => l.trim());
+    // 등록된 업무가 같은 날 업무 목록에 나오면 원문은 다시 쓰지 않고, 업무로 옮기지 않은 줄만 남긴다.
+    const covered = mine.length > 0 && mine.every((t) => activeKeys.has(`T:${t.id}`));
+    const label = memoLabel(m);
+    const shown = covered ? lines.filter((l) => !lineCoveredBy(l, mine)) : lines;
+    if (!shown.length) return;
+    const tag = covered ? '업무로 옮기지 않은 메모' : label === '미정리' ? '미정리 메모' : label === '참고용' ? '참고용 메모' : '메모';
+    block(m.projectId).memos.push(`- [${tag}] ${hhmm(m.createdAt)}\n${shown.map((l) => `  ${l.trim()}`).join('\n')}`);
+  });
+
+  active.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((v) => {
+    const notes: string[] = [];
+    if (v.createdDate !== date) notes.push(`등록 ${shortDate(v.createdDate)}`);
+    const state = stateAt(v);
+    if (state === '완료' && onDate(v.completedAt)) notes.push('당일 완료');
+    (v.events ?? []).filter((e) => onDate(e.at)).forEach((e) => {
+      if (e.kind === 'status' && e.status && e.status !== '완료') notes.push(`${e.status}로 변경`);
+      if (e.kind === 'check') notes.push(`확인${e.note ? `: ${e.note}` : ''}`);
+    });
+    block(v.projectId).tasks.push(`- [${state}]${priorityAt(v) ? ' ★우선처리' : ''} ${v.title}${notes.length ? ` (${notes.join(' · ')})` : ''}`);
+  });
+  // 완료 업무로 기록된 AI 정리의 ‘진행 사항’(그날 이미 끝낸 일)
+  latestSummaries(data.summaries).filter((s) => s.date === date).forEach((s) => s.progress.forEach((p) => block(s.projectId).tasks.push(`- [완료] ${p.text}`)));
+
+  const order = [...data.projects.map((p) => p.id), UNASSIGNED];
+  const body = [...blocks.entries()].sort((a, b) => { const x = order.indexOf(a[0]); const y = order.indexOf(b[0]); return (x < 0 ? 999 : x) - (y < 0 ? 999 : y); }).map(([, b]) =>
+    [`■ ${b.name}`, b.memos.length ? `메모\n${b.memos.join('\n')}` : '', b.tasks.length ? `업무\n${b.tasks.join('\n')}` : ''].filter(Boolean).join('\n')).join('\n\n');
+  const notes = [unknownPriority ? '※ 이 날짜의 우선 처리 여부는 이력이 저장돼 있지 않아 표시하지 않았습니다.' : '', unknownDone ? '※ 일부 완료 업무는 완료일이 기록돼 있지 않아 날짜를 확인할 수 없습니다.' : ''].filter(Boolean).join('\n');
+  return [`[일일 업무 기록] ${date} (${weekdayKo(date)})`, body || '이 날짜에 기록된 메모나 업무가 없습니다.', notes].filter(Boolean).join('\n\n');
 }

@@ -130,3 +130,16 @@
 .wk-reg-item textarea{width:100%;min-height:30px;resize:vertical;padding:4px 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:#1f2a39;font-size:14px;line-height:1.5;field-sizing:content}.wk-reg-item textarea:focus{border-color:#94b5ea;outline:0;background:#fff}
 .wk-toolbar .wk-select{flex:none}
 @media(max-width:767px){.wk-toolbar{flex-wrap:wrap}.wk-toolbar .todo-search{flex:1 1 100%;max-width:none}}
+
+/* ── 미완료 업무: 우선 처리 영역 · 드래그 · 일자별 기록 ── */
+.wk-row.has-handle{grid-template-columns:24px 18px minmax(0,1fr) auto auto;gap:8px}
+.wk-grip{width:24px;height:34px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#9aa5b4;cursor:grab;touch-action:none;user-select:none}.wk-grip:hover{background:#f1f4f8;color:#5f6d80}.wk-grip:active{cursor:grabbing}
+.wk-row.dragging{opacity:.45;background:#eef4ff}
+.wk-slot+.wk-slot{border-top:1px solid #eef1f5}.wk-slot>.wk-row+.wk-row{border-top:0}
+.wk-zone{margin-top:14px}.wk-zone>h2{display:flex;align-items:center;gap:5px;margin:0 0 7px 2px;font-size:14px;color:#33415a}.wk-zone>h2 b{color:#2563eb}
+.wk-zone.priority{padding:10px 10px 8px;border:1px solid #f0dca6;border-radius:12px;background:#fffbef}.wk-zone.priority>h2{color:#8a5a00}.wk-zone.priority>h2 svg{fill:#e6a100;color:#e6a100}.wk-zone.priority .wk-list{border-color:#f0dca6}
+.wk-zone.over{outline:2px dashed #e6a100;outline-offset:1px}
+.wk-zone-empty{padding:14px 10px;color:#8a7a4f;font-size:13px;text-align:center}.wk-zone:not(.priority) .wk-zone-empty{color:#76839a}
+.wk-drop-line{height:3px;margin:0 8px;border-radius:2px;background:#2563eb}
+.wk-day-controls{display:flex;align-items:center;gap:6px}.wk-day-controls input{height:34px;flex:1;min-width:0;max-width:170px;padding:0 9px;border:1px solid #dfe5ec;border-radius:8px;background:#fff;color:#33415a;font-size:13.5px}.wk-day-controls .wk-primary{margin-left:auto}
+.wk-day-preview{margin-top:8px}.wk-day-preview summary{cursor:pointer;color:#5f6d80;font-size:12.5px}.wk-day-preview pre{max-height:340px;overflow:auto;margin:6px 0 0;padding:11px;border:1px solid #e3e8ef;border-radius:9px;background:#fafbfd;font:inherit;font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
