@@ -1,0 +1,19 @@
+{
+  "id": "./?app=mini",
+  "name": "업무노트 미니",
+  "short_name": "업무노트 미니",
+  "lang": "ko",
+  "start_url": "./?mode=mini",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
