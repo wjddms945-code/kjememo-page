@@ -56,12 +56,15 @@ export function TaskRow({ v, api, showProject = true, simple = false, handle, dr
   const pc = { '--pc': projectColorOf(api.data.projects, v.projectId) } as React.CSSProperties;
   const urgent = !simple && (f.dueOverdue || f.checkOverdue);
   if (simple) return <div data-row-key={v.key} className={`wk-row compact ${v.starred ? 'is-pri' : ''} ${dragging ? 'dragging' : ''}`}
-    onPointerDown={handle?.onDown} onPointerMove={handle?.onMove} onPointerUp={handle?.onUp} onPointerCancel={handle?.onCancel} onContextMenu={(e) => e.preventDefault()}>
+    onPointerDown={handle?.onDown} onPointerMove={handle?.onMove} onPointerUp={handle?.onUp} onPointerCancel={handle?.onCancel} onContextMenu={(e) => { if ((e.nativeEvent as PointerEvent).pointerType !== 'mouse') e.preventDefault(); }}>
     <Checkbox checked={v.completed} onCheckedChange={(checked) => api.setCompleted(v.key, checked === true)} aria-label={`${v.title} 완료`} />
-    <button type="button" className="wk-main wk-main-btn" onClick={onOpen ?? (() => api.openDetail(v.key))}>
+    {/* 키보드·스크린리더는 아래 .wk-sr 버튼으로 열고, 마우스는 글자를 드래그해 복사할 수 있도록 div 클릭을 쓴다 */}
+    {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+    <div className="wk-main wk-main-btn" onClick={() => { if (window.getSelection()?.toString()) return; (onOpen ?? (() => api.openDetail(v.key)))(); }}>
       <span className="wk-sub">{showProject && <span className="wk-proj" style={pc}>{v.projectName}</span>}<span className="wk-date">{shortDate(v.createdDate)}</span></span>
       <span className="wk-title">{v.title}</span>
-    </button>
+      <button type="button" className="wk-sr" onClick={(e) => { e.stopPropagation(); (onOpen ?? (() => api.openDetail(v.key)))(); }}>상세 열기</button>
+    </div>
     <button className={`wk-star ${v.starred ? 'on' : ''}`} onClick={() => api.toggleStar(v.key)} aria-label={v.starred ? '우선 처리 해제' : '우선 처리로 지정'} aria-pressed={!!v.starred}><Star size={18} /></button>
   </div>;
   return <div data-row-key={v.key} className={`wk-row ${v.completed ? 'is-done' : ''} ${urgent ? 'is-urgent' : ''}`}>
@@ -225,6 +228,7 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
   const down = (v: TaskView) => (e: React.PointerEvent<HTMLElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as HTMLElement).closest('.wk-star, [role="checkbox"]')) return;
+    if (e.pointerType === 'mouse' && (e.target as HTMLElement).closest('.wk-title')) return; // PC: 업무 글자는 드래그해서 복사할 수 있게 둔다
     clearPress();
     const touch = e.pointerType !== 'mouse';
     press.current = { key: v.key, x: e.clientX, y: e.clientY, id: e.pointerId, el: e.currentTarget, touch, timer: touch ? window.setTimeout(() => { navigator.vibrate?.(15); activate(); }, 380) : null };
@@ -418,7 +422,7 @@ export function TaskDetailDialog({ api, taskKey, onClose }: { api: WorkApi; task
   const at = (iso: string) => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="app-dialog wk-detail-dialog"><DialogHeader><DialogTitle>업무 상세</DialogTitle><DialogDescription>{v.projectName} · 등록 {v.createdDate}{v.completed && v.completedAt ? ` · 완료 ${dateKey(v.completedAt)}` : ''}</DialogDescription></DialogHeader>
     <div className="wk-form">
-      <label className="full">업무명<input className="dialog-input" value={f.title} onChange={(e) => set('title', e.target.value)} /></label>
+      <label className="full">업무명<textarea className="dialog-input wk-title-area" rows={2} value={f.title} ref={(el) => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; } }} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} onChange={(e) => set('title', e.target.value.replace(/\s*\n+\s*/g, ' '))} /></label>
       {v.ref.kind === 'task' && <label>프로젝트<select value={f.projectId} onChange={(e) => set('projectId', e.target.value)}><option value="">미분류</option>{selectableProjects(api.data.projects, f.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       <div className="full wk-basic-row"><div className="wk-inline-check"><Checkbox checked={v.completed} onCheckedChange={(c) => api.setCompleted(v.key, c === true)} aria-label="완료" /> 완료</div>{!v.completed && <button type="button" className={`wk-star-toggle ${v.starred ? 'on' : ''}`} aria-pressed={!!v.starred} onClick={() => api.toggleStar(v.key)}><Star size={16} /> 우선 처리</button>}</div>
       <details className="full wk-more"><summary>세부 정보</summary><div className="wk-form wk-more-body">

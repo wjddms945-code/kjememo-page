@@ -251,3 +251,8 @@
 /* home memo form: tall fixed-height input */
 .wk-quick:not(.mini) textarea{min-height:240px;resize:none}
 @media(max-width:767px){.wk-quick:not(.mini) textarea{min-height:clamp(340px,50vh,440px)}}
+/* detail title: full text, auto-grow; PC: task text selectable for copy */
+.wk-title-area{display:block;min-height:44px;height:auto;resize:none;overflow:hidden;padding:9px 11px;line-height:1.55;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.compact-todos .wk-main-btn{cursor:pointer}
+@media(hover:hover) and (pointer:fine){.compact-todos .wk-row.compact .wk-title{-webkit-user-select:text;user-select:text;cursor:text}.compact-todos .wk-row.compact .wk-title::selection{background:#cfe0ff}}
+.wk-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);border:0;white-space:nowrap}.compact-todos .wk-main-btn{position:relative}
