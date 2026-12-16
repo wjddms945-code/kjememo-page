@@ -256,3 +256,4 @@
 .compact-todos .wk-main-btn{cursor:pointer}
 @media(hover:hover) and (pointer:fine){.compact-todos .wk-row.compact .wk-title{-webkit-user-select:text;user-select:text;cursor:text}.compact-todos .wk-row.compact .wk-title::selection{background:#cfe0ff}}
 .wk-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);border:0;white-space:nowrap}.compact-todos .wk-main-btn{position:relative}
+.wk-row .wk-title{white-space:pre-wrap}
