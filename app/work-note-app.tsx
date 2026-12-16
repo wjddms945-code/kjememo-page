@@ -556,6 +556,7 @@ ${rawCopy(date, memos)}`;
     setCompleted,
     setStatus: (key, status) => { if (changeTask(key, (cur, now) => statusPatch(cur, status, now))) flash(status === '완료' ? '업무가 완료 처리되었습니다.' : '업무 상태가 변경되었습니다.'); },
     updateTask: (key, patch, status) => { if (changeTask(key, (cur, now) => ({ ...patch, ...(status && status !== cur.status ? statusPatch(cur, status, now) : {}) }))) flash('업무 정보를 저장했어요.'); },
+    setNotes: (key, notes) => { changeTask(key, () => ({ notes })); },
     checkTask: (key, note, nextCheckDate) => { if (changeTask(key, (cur, now) => checkPatch(cur, note, nextCheckDate, now))) flash('업무 확인 내역이 기록되었습니다.'); },
     deleteTask: (key) => setDeleteTarget({ type: 'task', id: key, label: '이 업무' }),
     registerRows: (memoId, rows) => {

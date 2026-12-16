@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import {
   projectColorOf, selectableProjects, addDays, buildLog, type LogKind, buildReport, lineCoveredBy, memoLabel, moveInZones, splitZones, uid, computeStats, daysBetween, emptyRow, flagsOf, formatDaily, formatWeekly,
-  shortDate, STATUSES, dateKey, type AppData, type Memo, type OrderEntry, type ReviewRow, type TaskFilter, type TaskPatch, type TaskStatus, type TaskView,
+  shortDate, STATUSES, dateKey, notesSummary, sortedNotes, noteStamp, type ProgressNote, type AppData, type Memo, type OrderEntry, type ReviewRow, type TaskFilter, type TaskPatch, type TaskStatus, type TaskView,
 } from '@/lib/work-model';
 
 export type WorkApi = {
@@ -20,6 +20,7 @@ export type WorkApi = {
   setStatus: (key: string, status: TaskStatus) => void;
   updateTask: (key: string, patch: TaskPatch, status?: TaskStatus) => void;
   checkTask: (key: string, note: string, nextCheckDate: string) => void;
+  setNotes: (key: string, notes: ProgressNote[]) => void;
   deleteTask: (key: string) => void;
   registerRows: (memoId: string | null, rows: ReviewRow[]) => { created: number; updated: number };
   markReference: (memoId: string) => void;
@@ -54,6 +55,7 @@ export function TaskRow({ v, api, showProject = true, simple = false, handle, dr
     } else if (v.completedAt) badges.push({ text: `완료 ${shortDate(dateKey(v.completedAt))}`, tone: 'gray' });
   }
   const pc = { '--pc': projectColorOf(api.data.projects, v.projectId) } as React.CSSProperties;
+  const notesInfo = notesSummary(v.notes);
   const urgent = !simple && (f.dueOverdue || f.checkOverdue);
   if (simple) return <div data-row-key={v.key} className={`wk-row compact ${v.starred ? 'is-pri' : ''} ${dragging ? 'dragging' : ''}`}
     onPointerDown={handle?.onDown} onPointerMove={handle?.onMove} onPointerUp={handle?.onUp} onPointerCancel={handle?.onCancel} onContextMenu={(e) => { if ((e.nativeEvent as PointerEvent).pointerType !== 'mouse') e.preventDefault(); }}>
@@ -63,6 +65,7 @@ export function TaskRow({ v, api, showProject = true, simple = false, handle, dr
     <div className="wk-main wk-main-btn" onClick={() => { if (window.getSelection()?.toString()) return; (onOpen ?? (() => api.openDetail(v.key)))(); }}>
       <span className="wk-sub">{showProject && <span className="wk-proj" style={pc}>{v.projectName}</span>}<span className="wk-date">{shortDate(v.createdDate)}</span></span>
       <span className="wk-title">{v.title}</span>
+      {notesInfo && <span className="wk-notes-line">진행 기록 {notesInfo.count}건 · {shortDate(notesInfo.last)} 업데이트</span>}
       <button type="button" className="wk-sr" onClick={(e) => { e.stopPropagation(); (onOpen ?? (() => api.openDetail(v.key)))(); }}>상세 열기</button>
     </div>
     <button className={`wk-star ${v.starred ? 'on' : ''}`} onClick={() => api.toggleStar(v.key)} aria-label={v.starred ? '우선 처리 해제' : '우선 처리로 지정'} aria-pressed={!!v.starred}><Star size={18} /></button>
@@ -228,7 +231,7 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
   const down = (v: TaskView) => (e: React.PointerEvent<HTMLElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as HTMLElement).closest('.wk-star, [role="checkbox"]')) return;
-    if (e.pointerType === 'mouse' && (e.target as HTMLElement).closest('.wk-title')) return; // PC: 업무 글자는 드래그해서 복사할 수 있게 둔다
+    if (e.pointerType === 'mouse' && (e.target as HTMLElement).closest('.wk-title, .wk-proj')) return; // PC: 업무 글자는 드래그해서 복사할 수 있게 둔다
     clearPress();
     const touch = e.pointerType !== 'mouse';
     press.current = { key: v.key, x: e.clientX, y: e.clientY, id: e.pointerId, el: e.currentTarget, touch, timer: touch ? window.setTimeout(() => { navigator.vibrate?.(15); activate(); }, 380) : null };
@@ -283,7 +286,7 @@ export function TodosView({ api, projectId, onProject }: { api: WorkApi; project
     const t = drag?.target?.zone === zone ? drag.target : null;
     return <>{list.map((v) => <div key={v.key} className="wk-slot">{t && t.before === v.key && v.key !== drag?.key && <div className="wk-drop-line" />}<TaskRow v={v} api={api} simple handle={handleFor(v)} dragging={drag?.key === v.key} onOpen={() => { if (!lastEnd.current) api.openDetail(v.key); }} /></div>)}{t && t.before === null && <div className="wk-drop-line" />}</>;
   };
-  return <section className="wk-view global-todos-view compact-todos">
+  return <section className="wk-view global-todos-view compact-todos" onCopy={copyWithProject}>
     <div className="wk-toolbar"><select className="wk-select" value={projectId ?? '__all'} onChange={(e) => onProject(e.target.value === '__all' ? null : e.target.value)} aria-label="프로젝트 선택"><option value="__all">전체 프로젝트</option>{selectableProjects(api.data.projects, projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="">미분류</option></select>
       <button className={`wk-search-btn ${searchOpen || search ? 'on' : ''}`} onClick={() => setSearchOpen((o) => !o)} aria-label="업무 검색" aria-expanded={searchOpen}><Search size={18} /></button></div>
     <div className="wk-summary" role="tablist" aria-label="업무 현황"><button role="tab" aria-selected={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>전체 미완료 <b>{cntP + cntG}</b></button><button role="tab" aria-selected={filter === 'P'} className={`pri ${filter === 'P' ? 'on' : ''}`} onClick={() => setFilter('P')}>우선 처리 <b>{cntP}</b></button><button role="tab" aria-selected={filter === 'G'} className={filter === 'G' ? 'on' : ''} onClick={() => setFilter('G')}>일반 업무 <b>{cntG}</b></button></div>
@@ -436,6 +439,7 @@ export function TaskDetailDialog({ api, taskKey, onClose }: { api: WorkApi; task
       </div></details>
     </div>
     {sources.length > 0 && <div className="wk-sources"><strong>원본 메모</strong>{sources.map((m, i) => <pre key={m?.id ?? i}>{m ? m.content : '삭제된 메모예요.'}</pre>)}</div>}
+    <ProgressNotes key={v.key} notes={v.notes} onChange={(next) => api.setNotes(v.key, next)} />
     <details className="wk-more"><summary>확인 처리 · 이력</summary>
     {!v.completed && <div className="wk-check-box"><strong>확인 처리 <small>(완료가 아니라 “확인했다”는 기록이에요)</small></strong>
       <div className="wk-check-line"><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="확인 내용 (예: 아직 개발 중이라고 답변받음)" aria-label="확인 내용" /><input type="date" value={nextCheck} onChange={(e) => setNextCheck(e.target.value)} aria-label="다음 확인일" /></div>
@@ -445,4 +449,64 @@ export function TaskDetailDialog({ api, taskKey, onClose }: { api: WorkApi; task
     </details>
     <DialogFooter>{v.editable && <button className="button-secondary danger" onClick={() => { api.deleteTask(v.key); onClose(); }}>삭제</button>}<button className="button-secondary" onClick={onClose}>닫기</button><button className="button-primary" onClick={save}>저장</button></DialogFooter>
   </DialogContent></Dialog>;
+}
+
+/** 미완료 목록에서 글자를 드래그해 복사하면 업무마다 “[프로젝트명] 업무 내용” 형태로 붙는다. */
+function copyWithProject(e: React.ClipboardEvent<HTMLElement>) {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  const lines: string[] = [];
+  e.currentTarget.querySelectorAll<HTMLElement>('.wk-row.compact').forEach((row) => {
+    if (!range.intersectsNode(row)) return;
+    const title = row.querySelector<HTMLElement>('.wk-title');
+    if (!title) return;
+    const proj = row.querySelector<HTMLElement>('.wk-proj')?.textContent?.trim();
+    const tr = document.createRange(); tr.selectNodeContents(title);
+    const part = document.createRange();
+    part.setStart(tr.compareBoundaryPoints(Range.START_TO_START, range) < 0 ? range.startContainer : tr.startContainer, tr.compareBoundaryPoints(Range.START_TO_START, range) < 0 ? range.startOffset : tr.startOffset);
+    part.setEnd(tr.compareBoundaryPoints(Range.END_TO_END, range) > 0 ? range.endContainer : tr.endContainer, tr.compareBoundaryPoints(Range.END_TO_END, range) > 0 ? range.endOffset : tr.endOffset);
+    const picked = range.intersectsNode(title) ? part.toString() : '';
+    const text = (picked.trim() || title.textContent || '').trim();
+    lines.push(proj ? `[${proj}] ${text}` : text);
+  });
+  if (!lines.length) return;
+  e.clipboardData.setData('text/plain', lines.join('\n'));
+  e.preventDefault();
+}
+
+/** 업무 상세 안의 진행 기록. 입력·수정·삭제는 바로 저장되고, 업무의 완료 상태와 우선순위는 건드리지 않는다. */
+function ProgressNotes({ notes, onChange }: { notes?: ProgressNote[]; onChange: (next: ProgressNote[]) => void }) {
+  const [text, setText] = useState('');
+  const [editId, setEditId] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  const list = sortedNotes(notes);
+  const grow = (el: HTMLTextAreaElement | null) => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; } };
+  const add = () => {
+    const t = text.trim();
+    if (!t) return;
+    const now = new Date().toISOString();
+    onChange([...(notes ?? []), { id: uid(), text: t, at: now }]);
+    setText('');
+  };
+  const saveEdit = () => {
+    const t = draft.trim();
+    if (!editId) return;
+    if (!t) { setEditId(null); return; }
+    onChange((notes ?? []).map((n) => (n.id === editId ? { ...n, text: t, updatedAt: new Date().toISOString() } : n)));
+    setEditId(null);
+  };
+  const remove = (n: ProgressNote) => { if (window.confirm('이 진행 기록을 삭제할까요?')) onChange((notes ?? []).filter((x) => x.id !== n.id)); };
+  return <section className="wk-progress" aria-label="진행 기록">
+    <strong>진행 기록{list.length > 0 && <small> {list.length}건</small>}</strong>
+    {list.length > 0 && <ol className="wk-note-list">{list.map((n) => <li key={n.id}>
+      <div className="wk-note-head"><time>{noteStamp(n.at)}{n.updatedAt ? ' (수정됨)' : ''}</time>
+        {editId !== n.id && <span><button type="button" onClick={() => { setEditId(n.id); setDraft(n.text); }}>수정</button><button type="button" onClick={() => remove(n)}>삭제</button></span>}</div>
+      {editId === n.id
+        ? <div className="wk-note-edit"><textarea ref={grow} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="진행 기록 수정" /><div><button type="button" className="button-secondary" onClick={() => setEditId(null)}>취소</button><button type="button" className="button-primary" onClick={saveEdit}>저장</button></div></div>
+        : <p>{n.text}</p>}
+    </li>)}</ol>}
+    <div className="wk-note-add"><textarea ref={grow} rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="진행 내용을 적어 두세요. (예: 다정프로님과 협의, 선주프로님께 개발 요청)" aria-label="진행 기록 입력" />
+      <button type="button" className="button-primary" disabled={!text.trim()} onClick={add}>진행 기록 추가</button></div>
+  </section>;
 }

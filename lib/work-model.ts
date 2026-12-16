@@ -32,6 +32,9 @@ export type TaskStatus = (typeof STATUSES)[number];
 
 export type TaskEvent = { at: string; kind: 'created' | 'status' | 'check' | 'done' | 'undone' | 'star'; status?: TaskStatus; note?: string };
 
+/** 업무 하나에 이어 붙이는 진행 기록(협의·확인·정책 확정 등). 등록 순서대로 쌓인다. */
+export type ProgressNote = { id: string; text: string; at: string; updatedAt?: string };
+
 /** 기존 TodoItem·신규 Task가 공통으로 가지는 선택 필드. 값이 없어도 정상 동작해야 한다. */
 export type TaskMeta = {
   status?: TaskStatus;
@@ -53,6 +56,8 @@ export type TaskMeta = {
   sortKey?: number;
   /** 업무 등록 때 하나로 합쳐진 원본 메모 줄들. 같은 줄의 중복 등록을 막는 데 쓴다. */
   sourceLines?: string[];
+  /** 진행 기록. 없으면 빈 것으로 본다(기존 데이터 호환). */
+  notes?: ProgressNote[];
 };
 
 export type TodoItem = { id: string; text: string; completed: boolean } & TaskMeta;
@@ -112,11 +117,21 @@ const mergeById = <T extends { id: string }>(local: T[], remote: T[], updatedAt?
   });
   return [...merged.values()];
 };
+/** 두 기기에서 같은 업무에 진행 기록을 적었을 때 한쪽이 사라지지 않게 합친다.
+ *  이긴 쪽에 없는 기록은 (이긴 쪽이 마지막으로 저장한 뒤에 쓴 것일 때만) 살린다. 그 전 기록이 없다면 이긴 쪽에서 지운 것이다. */
+const mergeNotes = (win: Task, a?: Task, b?: Task): Task => {
+  const other = win === a ? b : a;
+  if (!other?.notes?.length) return win;
+  const have = new Set((win.notes ?? []).map((n) => n.id));
+  const extra = other.notes.filter((n) => !have.has(n.id));
+  if (!extra.length) return win;
+  return { ...win, notes: [...(win.notes ?? []), ...extra].sort((x, y) => x.at.localeCompare(y.at)) };
+};
 export const mergeAppData = (local: AppData, remote: AppData): AppData => ({
   projects: sortProjects(mergeById(local.projects, remote.projects)),
   memos: mergeById(local.memos, remote.memos, (item) => item.updatedAt),
   summaries: mergeById(local.summaries, remote.summaries, (item) => item.updatedAt),
-  tasks: mergeById(local.tasks, remote.tasks, (item) => item.updatedAt),
+  tasks: mergeById(local.tasks, remote.tasks, (item) => item.updatedAt).map((t) => mergeNotes(t, local.tasks.find((x) => x.id === t.id), remote.tasks.find((x) => x.id === t.id))),
 });
 
 /* ───────── 메모 상태 ───────── */
@@ -168,6 +183,15 @@ export function buildViews(data: AppData): TaskView[] {
 /* ───────── 업무 변경 (patch 생성기) ───────── */
 export type TaskPatch = Partial<TaskMeta> & { title?: string; completed?: boolean; projectId?: string };
 const addEvent = (events: TaskEvent[] | undefined, event: TaskEvent) => [...(events ?? []), event].slice(-60);
+
+/** 진행 기록 도우미 */
+export const sortedNotes = (notes?: ProgressNote[]) => [...(notes ?? [])].sort((a, b) => a.at.localeCompare(b.at));
+export const notesSummary = (notes?: ProgressNote[]): { count: number; last: string } | null => {
+  if (!notes?.length) return null;
+  const last = notes.reduce((m, n) => (n.at > m ? n.at : m), '');
+  return { count: notes.length, last: dateKey(last) };
+};
+export const noteStamp = (iso: string) => { const o = kstParts(new Date(iso)); return `${Number(o.month)}/${Number(o.day)} ${o.hour === '24' ? '00' : o.hour}:${o.minute}`; };
 
 export const completePatch = (cur: TaskView, completed: boolean, now: string): TaskPatch => {
   if (completed === cur.completed) return {};
@@ -529,7 +553,7 @@ export function buildLog(data: AppData, kind: LogKind, anchor: string, today: st
   const live = to >= today; // 오늘·미래까지 포함하면 현재 상태가 곧 그 시점 상태
   const md = (d: string) => shortDate(d);
 
-  const active = views.filter((v) => (v.createdDate >= from && v.createdDate <= to) || inRange(v.completedAt) || (v.lastCheckedAt && v.lastCheckedAt >= from && v.lastCheckedAt <= to) || (v.events ?? []).some((e) => inRange(e.at)));
+  const active = views.filter((v) => (v.createdDate >= from && v.createdDate <= to) || inRange(v.completedAt) || (v.notes ?? []).some((n) => inRange(n.at)) || (v.lastCheckedAt && v.lastCheckedAt >= from && v.lastCheckedAt <= to) || (v.events ?? []).some((e) => inRange(e.at)));
   const activeKeys = new Set(active.map((v) => v.key));
   let unknownPriority = false; let unknownDone = false;
 
@@ -552,7 +576,7 @@ export function buildLog(data: AppData, kind: LogKind, anchor: string, today: st
   const recordDate = (v: TaskView, state: string): string => {
     if (state === '완료' && v.completedAt && inRange(v.completedAt)) return dayOf(v.completedAt);
     if (v.createdDate >= from && v.createdDate <= to) return v.createdDate;
-    const days = (v.events ?? []).filter((e) => inRange(e.at)).map((e) => dayOf(e.at)).concat(v.lastCheckedAt && v.lastCheckedAt >= from && v.lastCheckedAt <= to ? [v.lastCheckedAt] : []).sort();
+    const days = (v.events ?? []).filter((e) => inRange(e.at)).map((e) => dayOf(e.at)).concat((v.notes ?? []).filter((n) => inRange(n.at)).map((n) => dayOf(n.at))).concat(v.lastCheckedAt && v.lastCheckedAt >= from && v.lastCheckedAt <= to ? [v.lastCheckedAt] : []).sort();
     return days[days.length - 1] ?? from;
   };
 
@@ -587,7 +611,9 @@ export function buildLog(data: AppData, kind: LogKind, anchor: string, today: st
       if (e.kind === 'check') notes.push(`${when}확인${e.note ? `: ${e.note}` : ''}`);
     });
     const pri = priorityAt(v);
-    block(v.projectId).tasks.push({ date: d, order: star(v) * 1e6 + (v.sortKey ?? 5e5), text: `- ${md(d)} [${state}]${pri ? '[우선 처리]' : ''} ${v.title}${notes.length ? ` (${notes.join(' · ')})` : ''}` });
+    // 선택 기간 안의 진행 기록만, 시간순으로 업무 아래에 붙인다(원문 전체).
+    const progress = sortedNotes(v.notes).filter((n) => inRange(n.at)).map((n) => `\n    ㄴ ${noteStamp(n.at)} ${n.text.trim().split(/\r?\n/).map((l, i) => (i ? `        ${l}` : l)).join('\n')}`).join('');
+    block(v.projectId).tasks.push({ date: d, order: star(v) * 1e6 + (v.sortKey ?? 5e5), text: `- ${md(d)} [${state}]${pri ? '[우선 처리]' : ''} ${v.title}${notes.length ? ` (${notes.join(' · ')})` : ''}${progress}` });
   });
   // 완료 업무로 기록된 AI 정리의 ‘진행 사항’(그날 이미 끝낸 일)
   latestSummaries(data.summaries).filter((s) => s.date >= from && s.date <= to).forEach((s) => s.progress.forEach((p) => block(s.projectId).tasks.push({ date: s.date, order: 9e6, text: `- ${md(s.date)} [완료] ${p.text}` })));

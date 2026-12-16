@@ -257,3 +257,20 @@
 @media(hover:hover) and (pointer:fine){.compact-todos .wk-row.compact .wk-title{-webkit-user-select:text;user-select:text;cursor:text}.compact-todos .wk-row.compact .wk-title::selection{background:#cfe0ff}}
 .wk-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);border:0;white-space:nowrap}.compact-todos .wk-main-btn{position:relative}
 .wk-row .wk-title{white-space:pre-wrap}
+/* 진행 기록 */
+.wk-notes-line{display:block;margin-top:5px;color:#5d6b82;font-size:13px;line-height:1.3}
+.wk-progress{display:grid;gap:9px;margin-top:14px;padding-top:12px;border-top:1px solid #e3e8ef}
+.wk-progress>strong{font-size:14px}.wk-progress>strong small{color:#76839a;font-weight:400}
+.wk-note-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.wk-note-list li{padding:9px 11px;border:1px solid #e3e8ef;border-radius:9px;background:#fafbfd}
+.wk-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wk-note-head time{color:#6b7a90;font-size:12.5px}
+.wk-note-head span{display:flex;gap:4px}
+.wk-note-head button{width:auto;height:26px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:#4b6a9b;font-size:12.5px;cursor:pointer}
+.wk-note-head button:hover{background:#eaf0f9}
+.wk-note-list p{margin:5px 0 0;font-size:15px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;color:#202b3a;-webkit-user-select:text;user-select:text}
+.wk-progress textarea{display:block;width:100%;min-height:64px;resize:none;overflow:hidden;padding:9px 11px;border:1px solid #dce2e9;border-radius:8px;font:inherit;font-size:15px;line-height:1.55;background:#fff}
+.wk-note-add{display:grid;gap:7px}.wk-note-add button{width:100%;height:40px}
+.wk-note-edit{display:grid;gap:6px;margin-top:5px}.wk-note-edit>div{display:flex;gap:6px;justify-content:flex-end}.wk-note-edit>div button{width:auto;height:34px;padding:0 14px}
+
+@media(hover:hover) and (pointer:fine){.compact-todos .wk-row.compact .wk-proj{-webkit-user-select:text;user-select:text}}
